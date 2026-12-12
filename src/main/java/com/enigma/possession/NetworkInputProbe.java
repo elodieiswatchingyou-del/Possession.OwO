@@ -39,6 +39,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, String> lastInputStates =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<UUID, Boolean> sprintStates =
+            new ConcurrentHashMap<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -93,6 +96,7 @@ public class NetworkInputProbe implements Listener {
         );
 
         lastInputStates.remove(playerId);
+        sprintStates.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -125,7 +129,13 @@ public class NetworkInputProbe implements Listener {
                                     + " input: " + record.packetData
                     );
                 }
-            } else {
+            }
+
+            else if (record.packetName.contains("PlayerCommand")) {
+                processSprintCommand(record);
+            }
+
+            else {
                 String key = record.playerId + ":" + record.packetName;
 
                 if (detectedPackets.add(key)) {
@@ -135,6 +145,35 @@ public class NetworkInputProbe implements Listener {
                     );
                 }
             }
+        }
+    }
+
+    private void processSprintCommand(PacketRecord record) {
+        String action = record.packetData.toUpperCase();
+
+        if (action.contains("START_SPRINTING")) {
+            updateSprintState(record, true);
+        }
+
+        else if (action.contains("STOP_SPRINTING")) {
+            updateSprintState(record, false);
+        }
+    }
+
+    private void updateSprintState(
+            PacketRecord record,
+            boolean sprinting
+    ) {
+        Boolean previous = sprintStates.put(
+                record.playerId,
+                sprinting
+        );
+
+        if (previous == null || previous != sprinting) {
+            plugin.getLogger().info(
+                    "[InputProbe] " + record.playerName
+                            + " sprint: " + sprinting
+            );
         }
     }
 
@@ -172,6 +211,7 @@ public class NetworkInputProbe implements Listener {
         pendingPackets.clear();
         detectedPackets.clear();
         lastInputStates.clear();
+        sprintStates.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -234,12 +274,26 @@ public class NetworkInputProbe implements Listener {
                                                 msg.getClass().getSimpleName();
 
                                         if (packetName.contains("PlayerInput")
-                                                || packetName.contains("MovePlayer")) {
+                                                || packetName.contains("MovePlayer")
+                                                || packetName.contains("PlayerCommand")) {
 
-                                            String packetData =
-                                                    packetName.contains("PlayerInput")
-                                                            ? describePacket(msg)
-                                                            : "";
+                                            String packetData = "";
+
+                                            if (packetName.contains("PlayerInput")) {
+                                                packetData = describePacket(msg);
+                                            }
+
+                                            else if (packetName.contains("PlayerCommand")) {
+                                                Object action = readMember(
+                                                        msg,
+                                                        "getAction",
+                                                        "action"
+                                                );
+
+                                                packetData = action == null
+                                                        ? msg.toString()
+                                                        : action.toString();
+                                            }
 
                                             pendingPackets.offer(
                                                     new PacketRecord(
