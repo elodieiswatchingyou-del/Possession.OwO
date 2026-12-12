@@ -45,10 +45,13 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     }
 
     @Override
-    public void onEnable() {
-        getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("Possession enabled!");
-    }
+public void onEnable() {
+    getServer().getPluginManager().registerEvents(this, this);
+
+    new NetworkInputProbe(this);
+
+    getLogger().info("Possession enabled!");
+}
 
     @Override
     public void onDisable() {
