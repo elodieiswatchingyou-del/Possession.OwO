@@ -46,6 +46,10 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, Integer> attackCounts =
             new ConcurrentHashMap<>();
 
+    // 已经被主线程确认的右键交互请求数量
+    private final ConcurrentHashMap<UUID, Integer> interactionCounts =
+            new ConcurrentHashMap<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -58,6 +62,7 @@ public class NetworkInputProbe implements Listener {
         private final PlayerLookState lookState;
         private final String packetData;
         private final boolean attacking;
+        private final boolean interacting;
 
         private PacketRecord(
                 UUID playerId,
@@ -66,7 +71,8 @@ public class NetworkInputProbe implements Listener {
                 PlayerInputState inputState,
                 PlayerLookState lookState,
                 String packetData,
-                boolean attacking
+                boolean attacking,
+                boolean interacting
         ) {
             this.playerId = playerId;
             this.playerName = playerName;
@@ -75,6 +81,7 @@ public class NetworkInputProbe implements Listener {
             this.lookState = lookState;
             this.packetData = packetData;
             this.attacking = attacking;
+            this.interacting = interacting;
         }
     }
 
@@ -119,9 +126,6 @@ public class NetworkInputProbe implements Listener {
 
     /**
      * 获取一次攻击请求。
-     *
-     * 每次调用最多消费一次攻击请求，
-     * 不会因为每 tick 检查而重复攻击。
      */
     public boolean consumeAttack(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
@@ -136,7 +140,31 @@ public class NetworkInputProbe implements Listener {
                 consumed.set(true);
 
                 int remaining = count - 1;
+                return remaining > 0 ? remaining : null;
+            }
 
+            return null;
+        });
+
+        return consumed.get();
+    }
+
+    /**
+     * 获取一次右键交互请求。
+     */
+    public boolean consumeInteraction(Player player) {
+        if (player == null || !plugin.isPossessing(player)) {
+            return false;
+        }
+
+        UUID playerId = player.getUniqueId();
+        AtomicBoolean consumed = new AtomicBoolean(false);
+
+        interactionCounts.computeIfPresent(playerId, (id, count) -> {
+            if (count > 0) {
+                consumed.set(true);
+
+                int remaining = count - 1;
                 return remaining > 0 ? remaining : null;
             }
 
@@ -162,6 +190,7 @@ public class NetworkInputProbe implements Listener {
         inputStates.remove(playerId);
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
+        interactionCounts.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -182,6 +211,7 @@ public class NetworkInputProbe implements Listener {
                 inputStates.remove(record.playerId);
                 lookStates.remove(record.playerId);
                 attackCounts.remove(record.playerId);
+                interactionCounts.remove(record.playerId);
                 continue;
             }
 
@@ -214,12 +244,23 @@ public class NetworkInputProbe implements Listener {
                 );
             }
 
-            else if (record.packetName.contains("PlayerCommand")) {
+            if (record.interacting) {
+                interactionCounts.merge(
+                        record.playerId,
+                        1,
+                        Integer::sum
+                );
+            }
+
+            if (record.packetName.contains("PlayerCommand")) {
                 processSprintCommand(record);
             }
 
-            else if (record.inputState == null
-                    && record.lookState == null) {
+            if (record.inputState == null
+                    && record.lookState == null
+                    && !record.attacking
+                    && !record.interacting
+                    && !record.packetName.contains("PlayerCommand")) {
 
                 String key = record.playerId + ":" + record.packetName;
 
@@ -309,6 +350,7 @@ public class NetworkInputProbe implements Listener {
         inputStates.clear();
         lookStates.clear();
         attackCounts.clear();
+        interactionCounts.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -379,6 +421,7 @@ public class NetworkInputProbe implements Listener {
                                             PlayerLookState lookState = null;
                                             String packetData = "";
                                             boolean attacking = false;
+                                            boolean interacting = false;
 
                                             if (packetName.contains("PlayerInput")) {
                                                 state = parseInputPacket(msg);
@@ -415,11 +458,14 @@ public class NetworkInputProbe implements Listener {
                                                     packetData =
                                                             actionName + ": " + action;
 
+                                                    String upperName =
+                                                            actionName.toUpperCase();
+
                                                     attacking =
-                                                            actionName.contains("Attack")
-                                                                    || action.toString()
-                                                                            .toUpperCase()
-                                                                            .contains("ATTACK");
+                                                            upperName.contains("ATTACK");
+
+                                                    interacting =
+                                                            upperName.contains("INTERACTION");
                                                 }
                                             }
 
@@ -431,7 +477,8 @@ public class NetworkInputProbe implements Listener {
                                                             state,
                                                             lookState,
                                                             packetData,
-                                                            attacking
+                                                            attacking,
+                                                            interacting
                                                     )
                                             );
                                         }
