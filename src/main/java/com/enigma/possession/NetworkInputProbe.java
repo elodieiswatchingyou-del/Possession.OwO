@@ -15,6 +15,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Set;
 import java.util.HashSet;
@@ -277,69 +278,73 @@ public class NetworkInputProbe implements Listener {
     }
 
     private String describePacket(Object packet) {
-        StringBuilder result = new StringBuilder();
+        Object sideways = readMember(
+                packet, "getXxa", "xxa", "sideways"
+        );
 
-        for (Field field : getAllFields(packet.getClass())) {
-            try {
-                field.setAccessible(true);
+        Object forward = readMember(
+                packet, "getZza", "zza", "forward"
+        );
 
-                Object value = field.get(packet);
+        Object jumping = readMember(
+                packet, "isJumping", "jumping"
+        );
 
-                if (value == null) {
-                    continue;
+        Object sneaking = readMember(
+                packet, "isShiftKeyDown", "sneaking"
+        );
+
+        return "sideways=" + valueOrUnknown(sideways)
+                + ", forward=" + valueOrUnknown(forward)
+                + ", jump=" + valueOrUnknown(jumping)
+                + ", sneak=" + valueOrUnknown(sneaking);
+    }
+
+    private Object readMember(Object owner, String... names) {
+        if (owner == null) {
+            return null;
+        }
+
+        for (String name : names) {
+            Class<?> type = owner.getClass();
+
+            while (type != null && type != Object.class) {
+                try {
+                    Method method = type.getDeclaredMethod(name);
+                    method.setAccessible(true);
+                    return method.invoke(owner);
+                } catch (Exception ignored) {
                 }
 
-                if (result.length() > 0) {
-                    result.append(", ");
-                }
+                type = type.getSuperclass();
+            }
 
-                result.append(field.getName()).append("={");
+            type = owner.getClass();
 
-                boolean foundNestedField = false;
+            while (type != null && type != Object.class) {
+                try {
+                    Field field = type.getDeclaredField(name);
 
-                for (Field nested : getAllFields(value.getClass())) {
-                    if (Modifier.isStatic(nested.getModifiers())) {
+                    if (Modifier.isStatic(field.getModifiers())) {
+                        type = type.getSuperclass();
                         continue;
                     }
 
-                    try {
-                        nested.setAccessible(true);
+                    field.setAccessible(true);
+                    return field.get(owner);
 
-                        Object nestedValue = nested.get(value);
-
-                        if (nestedValue == null) {
-                            continue;
-                        }
-
-                        if (foundNestedField) {
-                            result.append(", ");
-                        }
-
-                        result.append(nested.getName())
-                                .append("=")
-                                .append(nestedValue);
-
-                        foundNestedField = true;
-
-                    } catch (Exception ignored) {
-                    }
+                } catch (Exception ignored) {
                 }
 
-                if (!foundNestedField) {
-                    result.append(value);
-                }
-
-                result.append("}");
-
-            } catch (Exception ignored) {
+                type = type.getSuperclass();
             }
         }
 
-        if (result.length() == 0) {
-            return packet.getClass().getSimpleName();
-        }
+        return null;
+    }
 
-        return result.toString();
+    private String valueOrUnknown(Object value) {
+        return value == null ? "unknown" : String.valueOf(value);
     }
 
     private Channel findChannel(Player player) throws Exception {
@@ -452,5 +457,3 @@ public class NetworkInputProbe implements Listener {
         return fields;
     }
 }
-
-  
