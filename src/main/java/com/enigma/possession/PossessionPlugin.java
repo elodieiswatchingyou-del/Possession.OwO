@@ -8,7 +8,6 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -90,7 +89,8 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     }
 
     public boolean isPossessing(Player player) {
-        return sessions.containsKey(player.getUniqueId());
+        return player != null
+                && sessions.containsKey(player.getUniqueId());
     }
 
     private void updatePossessionControls() {
@@ -122,12 +122,18 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             PlayerInputState input = inputProbe.getInputState(player);
             PlayerLookState lookState = inputProbe.getLookState(player);
 
+            // 移动与转向
             MobMovementController.applyInput(
                     mob,
                     player,
                     input,
                     lookState
             );
+
+            // 左键攻击
+            if (inputProbe.consumeAttack(player)) {
+                MobAttackController.attack(mob);
+            }
         }
     }
 
@@ -255,6 +261,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
                     new org.bukkit.util.Vector(0, 0, 0)
             );
             mob.setAI(session.originalAI);
+            MobAttackController.clear(mob);
         }
 
         if (player != null && player.isOnline()) {
