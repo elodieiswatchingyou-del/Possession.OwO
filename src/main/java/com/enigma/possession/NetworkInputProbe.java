@@ -42,6 +42,10 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, PlayerLookState> lookStates =
             new ConcurrentHashMap<>();
 
+    // 已经被主线程确认的攻击请求数量
+    private final ConcurrentHashMap<UUID, Integer> attackCounts =
+            new ConcurrentHashMap<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -53,6 +57,7 @@ public class NetworkInputProbe implements Listener {
         private final PlayerInputState inputState;
         private final PlayerLookState lookState;
         private final String packetData;
+        private final boolean attacking;
 
         private PacketRecord(
                 UUID playerId,
@@ -60,7 +65,8 @@ public class NetworkInputProbe implements Listener {
                 String packetName,
                 PlayerInputState inputState,
                 PlayerLookState lookState,
-                String packetData
+                String packetData,
+                boolean attacking
         ) {
             this.playerId = playerId;
             this.playerName = playerName;
@@ -68,6 +74,7 @@ public class NetworkInputProbe implements Listener {
             this.inputState = inputState;
             this.lookState = lookState;
             this.packetData = packetData;
+            this.attacking = attacking;
         }
     }
 
@@ -110,6 +117,35 @@ public class NetworkInputProbe implements Listener {
         );
     }
 
+    /**
+     * 获取一次攻击请求。
+     *
+     * 每次调用最多消费一次攻击请求，
+     * 不会因为每 tick 检查而重复攻击。
+     */
+    public boolean consumeAttack(Player player) {
+        if (player == null || !plugin.isPossessing(player)) {
+            return false;
+        }
+
+        UUID playerId = player.getUniqueId();
+        AtomicBoolean consumed = new AtomicBoolean(false);
+
+        attackCounts.computeIfPresent(playerId, (id, count) -> {
+            if (count > 0) {
+                consumed.set(true);
+
+                int remaining = count - 1;
+
+                return remaining > 0 ? remaining : null;
+            }
+
+            return null;
+        });
+
+        return consumed.get();
+    }
+
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         scheduleInstall(event.getPlayer());
@@ -125,6 +161,7 @@ public class NetworkInputProbe implements Listener {
 
         inputStates.remove(playerId);
         lookStates.remove(playerId);
+        attackCounts.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -144,6 +181,7 @@ public class NetworkInputProbe implements Listener {
             if (!plugin.isPossessing(player)) {
                 inputStates.remove(record.playerId);
                 lookStates.remove(record.playerId);
+                attackCounts.remove(record.playerId);
                 continue;
             }
 
@@ -168,11 +206,21 @@ public class NetworkInputProbe implements Listener {
                 }
             }
 
+            if (record.attacking) {
+                attackCounts.merge(
+                        record.playerId,
+                        1,
+                        Integer::sum
+                );
+            }
+
             else if (record.packetName.contains("PlayerCommand")) {
                 processSprintCommand(record);
             }
 
-            else {
+            else if (record.inputState == null
+                    && record.lookState == null) {
+
                 String key = record.playerId + ":" + record.packetName;
 
                 if (detectedPackets.add(key)) {
@@ -260,6 +308,7 @@ public class NetworkInputProbe implements Listener {
         detectedPackets.clear();
         inputStates.clear();
         lookStates.clear();
+        attackCounts.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -323,11 +372,13 @@ public class NetworkInputProbe implements Listener {
 
                                         if (packetName.contains("PlayerInput")
                                                 || packetName.contains("MovePlayer")
-                                                || packetName.contains("PlayerCommand")) {
+                                                || packetName.contains("PlayerCommand")
+                                                || packetName.contains("Interact")) {
 
                                             PlayerInputState state = null;
                                             PlayerLookState lookState = null;
                                             String packetData = "";
+                                            boolean attacking = false;
 
                                             if (packetName.contains("PlayerInput")) {
                                                 state = parseInputPacket(msg);
@@ -349,6 +400,29 @@ public class NetworkInputProbe implements Listener {
                                                         : action.toString();
                                             }
 
+                                            else if (packetName.contains("Interact")) {
+                                                Object action = readMember(
+                                                        msg,
+                                                        "getAction",
+                                                        "action"
+                                                );
+
+                                                if (action != null) {
+                                                    String actionName =
+                                                            action.getClass()
+                                                                    .getSimpleName();
+
+                                                    packetData =
+                                                            actionName + ": " + action;
+
+                                                    attacking =
+                                                            actionName.contains("Attack")
+                                                                    || action.toString()
+                                                                            .toUpperCase()
+                                                                            .contains("ATTACK");
+                                                }
+                                            }
+
                                             pendingPackets.offer(
                                                     new PacketRecord(
                                                             playerId,
@@ -356,7 +430,8 @@ public class NetworkInputProbe implements Listener {
                                                             packetName,
                                                             state,
                                                             lookState,
-                                                            packetData
+                                                            packetData,
+                                                            attacking
                                                     )
                                             );
                                         }
