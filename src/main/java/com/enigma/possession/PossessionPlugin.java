@@ -2,14 +2,17 @@
 package com.enigma.possession;
 
 import org.bukkit.Bukkit;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.RayTraceResult;
 
@@ -25,10 +28,19 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     private static class PossessionSession {
         private final UUID mobId;
         private final boolean originalAI;
+        private final GameMode originalGameMode;
+        private final Location originalLocation;
+        private final UUID originalSpectatorTarget;
 
-        private PossessionSession(UUID mobId, boolean originalAI) {
-            this.mobId = mobId;
-            this.originalAI = originalAI;
+        private PossessionSession(Player player, Mob mob) {
+            this.mobId = mob.getUniqueId();
+            this.originalAI = mob.hasAI();
+            this.originalGameMode = player.getGameMode();
+            this.originalLocation = player.getLocation().clone();
+
+            Entity target = player.getSpectatorTarget();
+            this.originalSpectatorTarget =
+                    target == null ? null : target.getUniqueId();
         }
     }
 
@@ -40,17 +52,14 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
-        for (PossessionSession session : sessions.values()) {
-            Entity entity = Bukkit.getEntity(session.mobId);
-
-            if (entity instanceof Mob mob && mob.isValid()) {
-                mob.setAI(session.originalAI);
-            }
+        for (Map.Entry<UUID, PossessionSession> entry :
+                new HashMap<>(sessions).entrySet()) {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            restoreSession(player, entry.getValue(), false);
         }
 
         sessions.clear();
         mobOwners.clear();
-
         getLogger().info("Possession disabled!");
     }
 
@@ -84,7 +93,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     }
 
     private boolean possess(Player player) {
-        if (sessions.containsKey(player.getUniqueId())) {
+        UUID playerId = player.getUniqueId();
+
+        if (sessions.containsKey(playerId)) {
             player.sendMessage("§eYou are already possessing a mob.");
             return true;
         }
@@ -102,24 +113,32 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
-        if (mobOwners.containsKey(mob.getUniqueId())) {
+        UUID mobId = mob.getUniqueId();
+
+        if (mobOwners.containsKey(mobId)) {
             player.sendMessage("§cThis mob is already being possessed.");
             return true;
         }
 
-        boolean originalAI = mob.hasAI();
+        PossessionSession session = new PossessionSession(player, mob);
 
-        sessions.put(
-                player.getUniqueId(),
-                new PossessionSession(mob.getUniqueId(), originalAI)
-        );
-
-        mobOwners.put(mob.getUniqueId(), player.getUniqueId());
+        sessions.put(playerId, session);
+        mobOwners.put(mobId, playerId);
 
         mob.setAI(false);
 
-        player.sendMessage("§aYou are now possessing: §f" + mob.getType().name());
-        player.sendMessage("§7Use /unpossess to release it.");
+        player.setGameMode(GameMode.SPECTATOR);
+        player.setSpectatorTarget(mob);
+
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(player)) {
+                viewer.hidePlayer(this, player);
+            }
+        }
+
+        player.sendMessage("§aPossessing: §f" + mob.getType().name());
+        player.sendMessage("§7Your camera is now following the mob.");
+        player.sendMessage("§7Use /unpossess to return.");
 
         return true;
     }
@@ -132,20 +151,72 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             return;
         }
 
+        mobOwners.remove(session.mobId);
+
+        restoreSession(player, session, true);
+    }
+
+    private void restoreSession(
+            Player player,
+            PossessionSession session,
+            boolean notify
+    ) {
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
             mob.setAI(session.originalAI);
-            player.sendMessage("§aPossession ended. Mob AI restored.");
-        } else {
-            player.sendMessage("§ePossession ended. Mob no longer exists.");
         }
 
-        mobOwners.remove(session.mobId);
+        if (player != null && player.isOnline()) {
+            player.setSpectatorTarget(null);
+            player.setGameMode(session.originalGameMode);
+            player.teleport(session.originalLocation);
+
+            if (session.originalGameMode == GameMode.SPECTATOR
+                    && session.originalSpectatorTarget != null) {
+                Entity oldTarget = Bukkit.getEntity(
+                        session.originalSpectatorTarget
+                );
+
+                if (oldTarget != null && oldTarget.isValid()) {
+                    player.setSpectatorTarget(oldTarget);
+                }
+            }
+
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (!viewer.equals(player)) {
+                    viewer.showPlayer(this, player);
+                }
+            }
+
+            if (notify) {
+                player.sendMessage("§aPossession ended.");
+                player.sendMessage("§7Your original game mode and location were restored.");
+            }
+        }
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player joining = event.getPlayer();
+
+        for (UUID playerId : sessions.keySet()) {
+            Player possessor = Bukkit.getPlayer(playerId);
+
+            if (possessor != null && !possessor.equals(joining)) {
+                joining.hidePlayer(this, possessor);
+            }
+        }
     }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        release(event.getPlayer());
+        Player player = event.getPlayer();
+        PossessionSession session = sessions.remove(player.getUniqueId());
+
+        if (session != null) {
+            mobOwners.remove(session.mobId);
+            restoreSession(player, session, false);
+        }
     }
 }
