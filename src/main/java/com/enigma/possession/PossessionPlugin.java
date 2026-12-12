@@ -25,6 +25,8 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, PossessionSession> sessions = new HashMap<>();
     private final Map<UUID, UUID> mobOwners = new HashMap<>();
 
+    private NetworkInputProbe inputProbe;
+
     private static class PossessionSession {
         private final UUID mobId;
         private final boolean originalAI;
@@ -45,13 +47,11 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     }
 
     @Override
-public void onEnable() {
-    getServer().getPluginManager().registerEvents(this, this);
+    public void onEnable() {
+        getServer().getPluginManager().registerEvents(this, this);
 
-    new NetworkInputProbe(this);
-
-    getLogger().info("Possession enabled!");
-}
+        getLogger().info("Possession enabled!");
+    }
 
     @Override
     public void onDisable() {
@@ -63,6 +63,7 @@ public void onEnable() {
 
         sessions.clear();
         mobOwners.clear();
+
         getLogger().info("Possession disabled!");
     }
 
@@ -194,7 +195,9 @@ public void onEnable() {
 
             if (notify) {
                 player.sendMessage("§aPossession ended.");
-                player.sendMessage("§7Your original game mode and location were restored.");
+                player.sendMessage(
+                        "§7Your original game mode and location were restored."
+                );
             }
         }
     }
@@ -223,3 +226,4 @@ public void onEnable() {
         }
     }
 }
+
