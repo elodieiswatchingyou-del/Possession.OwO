@@ -46,17 +46,24 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         }
     }
 
-   @Override
-public void onEnable() {
-    getServer().getPluginManager().registerEvents(this, this);
+    @Override
+    public void onEnable() {
+        getServer().getPluginManager().registerEvents(this, this);
 
-    inputProbe = new NetworkInputProbe(this);
+        inputProbe = new NetworkInputProbe(this);
 
-    getLogger().info("Possession enabled!");
-}
+        getLogger().info("Possession enabled!");
+    }
 
     @Override
     public void onDisable() {
+        // Remove network input listeners.
+        if (inputProbe != null) {
+            inputProbe.shutdown();
+            inputProbe = null;
+        }
+
+        // Restore all active possession sessions.
         for (Map.Entry<UUID, PossessionSession> entry :
                 new HashMap<>(sessions).entrySet()) {
             Player player = Bukkit.getPlayer(entry.getKey());
