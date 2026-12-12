@@ -122,7 +122,6 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             PlayerInputState input = inputProbe.getInputState(player);
             PlayerLookState lookState = inputProbe.getLookState(player);
 
-            // 移动与转向
             MobMovementController.applyInput(
                     mob,
                     player,
@@ -130,7 +129,6 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
                     lookState
             );
 
-            // 左键攻击
             if (inputProbe.consumeAttack(player)) {
                 MobAttackController.attack(mob);
             }
@@ -254,13 +252,18 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             PossessionSession session,
             boolean notify
     ) {
+        // 清理玩家的移动状态，包括跳跃锁
+        MobMovementController.clear(player);
+
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
             mob.setVelocity(
                     new org.bukkit.util.Vector(0, 0, 0)
             );
+
             mob.setAI(session.originalAI);
+
             MobAttackController.clear(mob);
         }
 
