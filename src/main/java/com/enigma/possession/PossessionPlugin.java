@@ -8,12 +8,14 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
 
 import java.util.HashMap;
@@ -26,6 +28,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, UUID> mobOwners = new HashMap<>();
 
     private NetworkInputProbe inputProbe;
+    private BukkitTask controlTask;
 
     private static class PossessionSession {
         private final UUID mobId;
@@ -52,18 +55,28 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
         inputProbe = new NetworkInputProbe(this);
 
+        controlTask = Bukkit.getScheduler().runTaskTimer(
+                this,
+                this::updatePossessionControls,
+                1L,
+                1L
+        );
+
         getLogger().info("Possession enabled!");
     }
 
     @Override
     public void onDisable() {
-        // Remove network input listeners.
+        if (controlTask != null) {
+            controlTask.cancel();
+            controlTask = null;
+        }
+
         if (inputProbe != null) {
             inputProbe.shutdown();
             inputProbe = null;
         }
 
-        // Restore all active possession sessions.
         for (Map.Entry<UUID, PossessionSession> entry :
                 new HashMap<>(sessions).entrySet()) {
             Player player = Bukkit.getPlayer(entry.getKey());
@@ -76,11 +89,42 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         getLogger().info("Possession disabled!");
     }
 
-    /**
-     * Checks whether a player is currently possessing a mob.
-     */
     public boolean isPossessing(Player player) {
         return sessions.containsKey(player.getUniqueId());
+    }
+
+    private void updatePossessionControls() {
+        if (inputProbe == null) {
+            return;
+        }
+
+        for (Map.Entry<UUID, PossessionSession> entry :
+                new HashMap<>(sessions).entrySet()) {
+
+            UUID playerId = entry.getKey();
+            PossessionSession session = entry.getValue();
+
+            Player player = Bukkit.getPlayer(playerId);
+            Entity entity = Bukkit.getEntity(session.mobId);
+
+            if (player == null || !player.isOnline()) {
+                continue;
+            }
+
+            if (!(entity instanceof Mob mob) || !mob.isValid()) {
+                release(player);
+                player.sendMessage("§cThe possessed mob is no longer available.");
+                continue;
+            }
+
+            PlayerInputState input = inputProbe.getInputState(player);
+
+            MobMovementController.applyInput(
+                    mob,
+                    player,
+                    input
+            );
+        }
     }
 
     @Override
@@ -184,6 +228,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
+            mob.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
             mob.setAI(session.originalAI);
         }
 
@@ -242,4 +287,3 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         }
     }
 }
-
