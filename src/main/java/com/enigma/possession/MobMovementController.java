@@ -5,6 +5,10 @@ import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
 public class MobMovementController {
 
     private static final double WALK_SPEED = 0.22;
@@ -15,6 +19,9 @@ public class MobMovementController {
     private static final double GROUND_ACCELERATION = 0.45;
     private static final double AIR_ACCELERATION = 0.20;
 
+    private static final Map<UUID, Boolean> jumpLocks =
+            new ConcurrentHashMap<>();
+
     private MobMovementController() {
     }
 
@@ -23,6 +30,10 @@ public class MobMovementController {
             Player player,
             PlayerInputState input
     ) {
+        if (player == null) {
+            return;
+        }
+
         applyInput(
                 mob,
                 player,
@@ -48,6 +59,8 @@ public class MobMovementController {
         if (!mob.isValid() || !player.isOnline()) {
             return;
         }
+
+        UUID playerId = player.getUniqueId();
 
         float yaw = lookState.yaw();
         float pitch = Math.max(
@@ -106,8 +119,16 @@ public class MobMovementController {
 
         double verticalVelocity = currentVelocity.getY();
 
-        if (input.jumping() && mob.isOnGround()) {
+        boolean jumpLocked = jumpLocks.getOrDefault(
+                playerId,
+                false
+        );
+
+        if (!input.jumping()) {
+            jumpLocks.put(playerId, false);
+        } else if (!jumpLocked && mob.isOnGround()) {
             verticalVelocity = JUMP_POWER;
+            jumpLocks.put(playerId, true);
         }
 
         mob.setVelocity(new Vector(
@@ -115,5 +136,11 @@ public class MobMovementController {
                 verticalVelocity,
                 horizontalZ
         ));
+    }
+
+    public static void clear(Player player) {
+        if (player != null) {
+            jumpLocks.remove(player.getUniqueId());
+        }
     }
 }
