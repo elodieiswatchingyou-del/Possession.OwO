@@ -12,6 +12,7 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -19,6 +20,7 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class NetworkInputProbe implements Listener {
@@ -30,12 +32,40 @@ public class NetworkInputProbe implements Listener {
     private final Set<String> detectedPackets =
             ConcurrentHashMap.newKeySet();
 
+    private final ConcurrentLinkedQueue<PacketRecord> pendingPackets =
+            new ConcurrentLinkedQueue<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
+
+    private BukkitTask processingTask;
+
+    private static class PacketRecord {
+        private final UUID playerId;
+        private final String playerName;
+        private final String packetName;
+
+        private PacketRecord(
+                UUID playerId,
+                String playerName,
+                String packetName
+        ) {
+            this.playerId = playerId;
+            this.playerName = playerName;
+            this.packetName = packetName;
+        }
+    }
 
     public NetworkInputProbe(PossessionPlugin plugin) {
         this.plugin = plugin;
 
         Bukkit.getPluginManager().registerEvents(this, plugin);
+
+        processingTask = Bukkit.getScheduler().runTaskTimer(
+                plugin,
+                this::processPendingPackets,
+                1L,
+                1L
+        );
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             scheduleInstall(player);
@@ -54,12 +84,48 @@ public class NetworkInputProbe implements Listener {
         detectedPackets.removeIf(key -> key.startsWith(prefix));
     }
 
+    private void processPendingPackets() {
+        if (closed.get()) {
+            return;
+        }
+
+        PacketRecord record;
+
+        while ((record = pendingPackets.poll()) != null) {
+            Player player = Bukkit.getPlayer(record.playerId);
+
+            if (player == null || !player.isOnline()) {
+                continue;
+            }
+
+            if (!plugin.isPossessing(player)) {
+                continue;
+            }
+
+            String key = record.playerId + ":" + record.packetName;
+
+            if (detectedPackets.add(key)) {
+                plugin.getLogger().info(
+                        "[InputProbe] Possessing player "
+                                + record.playerName
+                                + " -> "
+                                + record.packetName
+                );
+            }
+        }
+    }
+
     public void shutdown() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
 
         HandlerList.unregisterAll(this);
+
+        if (processingTask != null) {
+            processingTask.cancel();
+            processingTask = null;
+        }
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             try {
@@ -80,6 +146,7 @@ public class NetworkInputProbe implements Listener {
             }
         }
 
+        pendingPackets.clear();
         detectedPackets.clear();
     }
 
@@ -88,7 +155,7 @@ public class NetworkInputProbe implements Listener {
             return;
         }
 
-        plugin.getServer().getScheduler().runTaskLater(
+        Bukkit.getScheduler().runTaskLater(
                 plugin,
                 () -> {
                     if (!closed.get()) {
@@ -138,21 +205,19 @@ public class NetworkInputProbe implements Listener {
                                         Object msg
                                 ) throws Exception {
 
-                                    String packetName =
-                                            msg.getClass().getSimpleName();
+                                    if (!closed.get()) {
+                                        String packetName =
+                                                msg.getClass().getSimpleName();
 
-                                    if (packetName.contains("PlayerInput")
-                                            || packetName.contains("MovePlayer")) {
+                                        if (packetName.contains("PlayerInput")
+                                                || packetName.contains("MovePlayer")) {
 
-                                        String key = playerId
-                                                + ":" + packetName;
-
-                                        if (detectedPackets.add(key)) {
-                                            plugin.getLogger().info(
-                                                    "[InputProbe] "
-                                                            + playerName
-                                                            + " -> "
-                                                            + packetName
+                                            pendingPackets.offer(
+                                                    new PacketRecord(
+                                                            playerId,
+                                                            playerName,
+                                                            packetName
+                                                    )
                                             );
                                         }
                                     }
