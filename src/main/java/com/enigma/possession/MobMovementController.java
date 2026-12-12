@@ -21,7 +21,25 @@ public class MobMovementController {
             Player player,
             PlayerInputState input
     ) {
-        if (mob == null || player == null || input == null) {
+        applyInput(
+                mob,
+                player,
+                input,
+                new PlayerLookState(
+                        player.getLocation().getYaw(),
+                        player.getLocation().getPitch()
+                )
+        );
+    }
+
+    public static void applyInput(
+            Mob mob,
+            Player player,
+            PlayerInputState input,
+            PlayerLookState lookState
+    ) {
+        if (mob == null || player == null
+                || input == null || lookState == null) {
             return;
         }
 
@@ -29,20 +47,25 @@ public class MobMovementController {
             return;
         }
 
-        Location look = player.getLocation();
+        float yaw = lookState.yaw();
 
-        double yaw = Math.toRadians(look.getYaw());
+        Location mobLocation = mob.getLocation();
+
+        mobLocation.setYaw(yaw);
+        mob.setRotation(yaw, 0.0f);
+
+        double radians = Math.toRadians(yaw);
 
         Vector forward = new Vector(
-                -Math.sin(yaw),
+                -Math.sin(radians),
                 0,
-                Math.cos(yaw)
+                Math.cos(radians)
         );
 
         Vector right = new Vector(
-                Math.cos(yaw),
+                Math.cos(radians),
                 0,
-                Math.sin(yaw)
+                Math.sin(radians)
         );
 
         Vector movement = forward.multiply(input.forward())
