@@ -4,6 +4,7 @@ package com.enigma.possession;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelHandlerContext;
+
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -16,17 +17,24 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class NetworkInputProbe implements Listener {
 
     private static final String HANDLER_NAME = "possession_input_probe";
 
     private final PossessionPlugin plugin;
-    private final Set<String> detectedPackets = ConcurrentHashMap.newKeySet();
+
+    private final Set<String> detectedPackets =
+            ConcurrentHashMap.newKeySet();
+
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public NetworkInputProbe(PossessionPlugin plugin) {
         this.plugin = plugin;
+
         Bukkit.getPluginManager().registerEvents(this, plugin);
 
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -41,16 +49,23 @@ public class NetworkInputProbe implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        detectedPackets.removeIf(key ->
-                key.startsWith(event.getPlayer().getUniqueId().toString()));
+        String prefix = event.getPlayer().getUniqueId().toString();
+
+        detectedPackets.removeIf(key -> key.startsWith(prefix));
     }
 
     public void shutdown() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+
+        HandlerList.unregisterAll(this);
+
         for (Player player : Bukkit.getOnlinePlayers()) {
             try {
                 Channel channel = findChannel(player);
 
-                if (channel != null) {
+                if (channel != null && channel.isOpen()) {
                     channel.eventLoop().execute(() -> {
                         if (channel.pipeline().get(HANDLER_NAME) != null) {
                             channel.pipeline().remove(HANDLER_NAME);
@@ -65,75 +80,105 @@ public class NetworkInputProbe implements Listener {
             }
         }
 
-        HandlerList.unregisterAll(this);
         detectedPackets.clear();
     }
 
     private void scheduleInstall(Player player) {
+        if (closed.get()) {
+            return;
+        }
+
         plugin.getServer().getScheduler().runTaskLater(
                 plugin,
-                () -> install(player),
+                () -> {
+                    if (!closed.get()) {
+                        install(player);
+                    }
+                },
                 2L
         );
     }
 
     private void install(Player player) {
+        if (closed.get() || !player.isOnline()) {
+            return;
+        }
+
         try {
             Channel channel = findChannel(player);
 
-            if (channel == null) {
+            if (channel == null || !channel.isOpen()) {
                 plugin.getLogger().warning(
-                        "Could not find network channel for " + player.getName()
+                        "[InputProbe] Could not find active channel for "
+                                + player.getName()
                 );
                 return;
             }
 
-            if (channel.pipeline().get(HANDLER_NAME) != null) {
-                return;
-            }
+            UUID playerId = player.getUniqueId();
+            String playerName = player.getName();
 
-            channel.pipeline().addBefore(
-                    "packet_handler",
-                    HANDLER_NAME,
-                    new ChannelInboundHandlerAdapter() {
-                        @Override
-                        public void channelRead(
-                                ChannelHandlerContext ctx,
-                                Object msg
-                        ) throws Exception {
+            channel.eventLoop().execute(() -> {
+                if (closed.get() || !channel.isActive()) {
+                    return;
+                }
 
-                            String packetName =
-                                    msg.getClass().getSimpleName();
+                if (channel.pipeline().get(HANDLER_NAME) != null) {
+                    return;
+                }
 
-                            if (packetName.contains("PlayerInput")
-                                    || packetName.contains("MovePlayer")) {
+                try {
+                    channel.pipeline().addBefore(
+                            "packet_handler",
+                            HANDLER_NAME,
+                            new ChannelInboundHandlerAdapter() {
+                                @Override
+                                public void channelRead(
+                                        ChannelHandlerContext ctx,
+                                        Object msg
+                                ) throws Exception {
 
-                                String key = player.getUniqueId()
-                                        + ":" + packetName;
+                                    String packetName =
+                                            msg.getClass().getSimpleName();
 
-                                if (detectedPackets.add(key)) {
-                                    plugin.getLogger().info(
-                                            "[InputProbe] " + player.getName()
-                                                    + " -> " + packetName
-                                    );
+                                    if (packetName.contains("PlayerInput")
+                                            || packetName.contains("MovePlayer")) {
+
+                                        String key = playerId
+                                                + ":" + packetName;
+
+                                        if (detectedPackets.add(key)) {
+                                            plugin.getLogger().info(
+                                                    "[InputProbe] "
+                                                            + playerName
+                                                            + " -> "
+                                                            + packetName
+                                            );
+                                        }
+                                    }
+
+                                    ctx.fireChannelRead(msg);
                                 }
                             }
+                    );
 
-                            ctx.fireChannelRead(msg);
-                        }
-                    }
-            );
+                    plugin.getLogger().info(
+                            "[InputProbe] Listening to " + playerName
+                    );
 
-            plugin.getLogger().info(
-                    "[InputProbe] Listening to " + player.getName()
-            );
+                } catch (Exception e) {
+                    plugin.getLogger().warning(
+                            "[InputProbe] Failed to install for "
+                                    + playerName + ": " + e.getMessage()
+                    );
+                }
+            });
 
         } catch (Exception e) {
             plugin.getLogger().warning(
-                    "[InputProbe] Failed to install for "
+                    "[InputProbe] Failed to find channel for "
                             + player.getName() + ": " + e.getMessage()
             );
-            e.printStackTrace();
         }
     }
 
@@ -171,8 +216,13 @@ public class NetworkInputProbe implements Listener {
         return channel instanceof Channel ? (Channel) channel : null;
     }
 
-    private Object findObjectByTypeName(Object owner, String simpleName) {
-        if (owner == null) return null;
+    private Object findObjectByTypeName(
+            Object owner,
+            String simpleName
+    ) {
+        if (owner == null) {
+            return null;
+        }
 
         for (Field field : getAllFields(owner.getClass())) {
             if (field.getType().getSimpleName().equals(simpleName)) {
@@ -188,7 +238,9 @@ public class NetworkInputProbe implements Listener {
     }
 
     private Object findFieldValue(Object owner, String name) {
-        if (owner == null) return null;
+        if (owner == null) {
+            return null;
+        }
 
         for (Field field : getAllFields(owner.getClass())) {
             if (field.getName().equals(name)) {
@@ -203,8 +255,13 @@ public class NetworkInputProbe implements Listener {
         return null;
     }
 
-    private Object findObjectByType(Object owner, Class<?> targetType) {
-        if (owner == null) return null;
+    private Object findObjectByType(
+            Object owner,
+            Class<?> targetType
+    ) {
+        if (owner == null) {
+            return null;
+        }
 
         for (Field field : getAllFields(owner.getClass())) {
             if (targetType.isAssignableFrom(field.getType())) {
@@ -228,6 +285,7 @@ public class NetworkInputProbe implements Listener {
                     fields.add(field);
                 }
             }
+
             type = type.getSuperclass();
         }
 
