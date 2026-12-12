@@ -453,6 +453,4 @@ public class NetworkInputProbe implements Listener {
     }
 }
 
-        return fields;
-    }
-}
+  
