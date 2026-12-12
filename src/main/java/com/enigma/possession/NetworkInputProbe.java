@@ -14,7 +14,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Set;
-import java.util.UUID;
+import java.util.HashSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class NetworkInputProbe implements Listener {
@@ -42,6 +42,30 @@ public class NetworkInputProbe implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         detectedPackets.removeIf(key ->
                 key.startsWith(event.getPlayer().getUniqueId().toString()));
+    }
+
+    public void shutdown() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            try {
+                Channel channel = findChannel(player);
+
+                if (channel != null) {
+                    channel.eventLoop().execute(() -> {
+                        if (channel.pipeline().get(HANDLER_NAME) != null) {
+                            channel.pipeline().remove(HANDLER_NAME);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                plugin.getLogger().warning(
+                        "[InputProbe] Failed to remove listener for "
+                                + player.getName()
+                );
+            }
+        }
+
+        Bukkit.getHandlerList().unregister(this);
+        detectedPackets.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -195,7 +219,7 @@ public class NetworkInputProbe implements Listener {
     }
 
     private Set<Field> getAllFields(Class<?> type) {
-        Set<Field> fields = new java.util.HashSet<>();
+        Set<Field> fields = new HashSet<>();
 
         while (type != null && type != Object.class) {
             for (Field field : type.getDeclaredFields()) {
