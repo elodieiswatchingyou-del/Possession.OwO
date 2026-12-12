@@ -4,3 +4,13 @@ main: com.enigma.possession.PossessionPlugin
 api-version: '1.21'
 author: Enigma
 description: A mob possession plugin for Youer
+commands:
+  possess:
+    description: Start the possession system
+    usage: /possess
+    permission: possession.admin
+
+permissions:
+  possession.admin:
+    description: Allows access to the possession system
+    default: op
