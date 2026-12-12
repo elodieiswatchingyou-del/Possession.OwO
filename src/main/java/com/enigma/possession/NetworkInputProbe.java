@@ -39,6 +39,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, PlayerInputState> inputStates =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<UUID, PlayerLookState> lookStates =
+            new ConcurrentHashMap<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -48,6 +51,7 @@ public class NetworkInputProbe implements Listener {
         private final String playerName;
         private final String packetName;
         private final PlayerInputState inputState;
+        private final PlayerLookState lookState;
         private final String packetData;
 
         private PacketRecord(
@@ -55,12 +59,14 @@ public class NetworkInputProbe implements Listener {
                 String playerName,
                 String packetName,
                 PlayerInputState inputState,
+                PlayerLookState lookState,
                 String packetData
         ) {
             this.playerId = playerId;
             this.playerName = playerName;
             this.packetName = packetName;
             this.inputState = inputState;
+            this.lookState = lookState;
             this.packetData = packetData;
         }
     }
@@ -82,10 +88,6 @@ public class NetworkInputProbe implements Listener {
         }
     }
 
-    /**
-     * Get the latest input state of a possessing player.
-     * Call this method from the Bukkit main thread.
-     */
     public PlayerInputState getInputState(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
             return PlayerInputState.empty();
@@ -94,6 +96,17 @@ public class NetworkInputProbe implements Listener {
         return inputStates.getOrDefault(
                 player.getUniqueId(),
                 PlayerInputState.empty()
+        );
+    }
+
+    public PlayerLookState getLookState(Player player) {
+        if (player == null || !plugin.isPossessing(player)) {
+            return PlayerLookState.empty();
+        }
+
+        return lookStates.getOrDefault(
+                player.getUniqueId(),
+                PlayerLookState.empty()
         );
     }
 
@@ -111,6 +124,7 @@ public class NetworkInputProbe implements Listener {
         );
 
         inputStates.remove(playerId);
+        lookStates.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -129,7 +143,15 @@ public class NetworkInputProbe implements Listener {
 
             if (!plugin.isPossessing(player)) {
                 inputStates.remove(record.playerId);
+                lookStates.remove(record.playerId);
                 continue;
+            }
+
+            if (record.lookState != null) {
+                lookStates.put(
+                        record.playerId,
+                        record.lookState
+                );
             }
 
             if (record.inputState != null) {
@@ -237,6 +259,7 @@ public class NetworkInputProbe implements Listener {
         pendingPackets.clear();
         detectedPackets.clear();
         inputStates.clear();
+        lookStates.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -303,10 +326,15 @@ public class NetworkInputProbe implements Listener {
                                                 || packetName.contains("PlayerCommand")) {
 
                                             PlayerInputState state = null;
+                                            PlayerLookState lookState = null;
                                             String packetData = "";
 
                                             if (packetName.contains("PlayerInput")) {
                                                 state = parseInputPacket(msg);
+                                            }
+
+                                            else if (packetName.contains("MovePlayer")) {
+                                                lookState = parseLookPacket(msg);
                                             }
 
                                             else if (packetName.contains("PlayerCommand")) {
@@ -327,6 +355,7 @@ public class NetworkInputProbe implements Listener {
                                                             playerName,
                                                             packetName,
                                                             state,
+                                                            lookState,
                                                             packetData
                                                     )
                                             );
@@ -404,6 +433,30 @@ public class NetworkInputProbe implements Listener {
                 jumping,
                 sneaking,
                 sprinting
+        );
+    }
+
+    private PlayerLookState parseLookPacket(Object packet) {
+        Object yawValue = readMember(
+                packet,
+                "getYRot",
+                "yRot"
+        );
+
+        Object pitchValue = readMember(
+                packet,
+                "getXRot",
+                "xRot"
+        );
+
+        if (!(yawValue instanceof Number)
+                || !(pitchValue instanceof Number)) {
+            return null;
+        }
+
+        return new PlayerLookState(
+                ((Number) yawValue).floatValue(),
+                ((Number) pitchValue).floatValue()
         );
     }
 
@@ -566,3 +619,4 @@ public class NetworkInputProbe implements Listener {
         return fields;
     }
 }
+
