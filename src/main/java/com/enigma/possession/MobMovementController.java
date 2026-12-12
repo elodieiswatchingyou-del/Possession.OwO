@@ -12,6 +12,9 @@ public class MobMovementController {
     private static final double SNEAK_SPEED = 0.10;
     private static final double JUMP_POWER = 0.42;
 
+    private static final double GROUND_ACCELERATION = 0.45;
+    private static final double AIR_ACCELERATION = 0.20;
+
     private MobMovementController() {
     }
 
@@ -46,15 +49,14 @@ public class MobMovementController {
             return;
         }
 
-        // 获取玩家视角
         float yaw = lookState.yaw();
-        float pitch = Math.max(-90.0f,
-                Math.min(90.0f, lookState.pitch()));
+        float pitch = Math.max(
+                -90.0f,
+                Math.min(90.0f, lookState.pitch())
+        );
 
-        // 同时设置 Mob 的水平和垂直旋转
         mob.setRotation(yaw, pitch);
 
-        // 根据水平朝向计算移动方向
         double radians = Math.toRadians(yaw);
 
         Vector forward = new Vector(
@@ -69,14 +71,13 @@ public class MobMovementController {
                 Math.sin(radians)
         );
 
-        Vector movement = forward.multiply(input.forward())
+        Vector desiredMovement = forward.multiply(input.forward())
                 .add(right.multiply(input.sideways()));
 
-        if (movement.lengthSquared() > 1.0) {
-            movement.normalize();
+        if (desiredMovement.lengthSquared() > 1.0) {
+            desiredMovement.normalize();
         }
 
-        // 移动速度
         double speed;
 
         if (input.sneaking()) {
@@ -87,10 +88,22 @@ public class MobMovementController {
             speed = WALK_SPEED;
         }
 
-        movement.multiply(speed);
+        desiredMovement.multiply(speed);
 
-        // 保留垂直速度和重力
         Vector currentVelocity = mob.getVelocity();
+
+        double acceleration = mob.isOnGround()
+                ? GROUND_ACCELERATION
+                : AIR_ACCELERATION;
+
+        double horizontalX = currentVelocity.getX()
+                + (desiredMovement.getX() - currentVelocity.getX())
+                * acceleration;
+
+        double horizontalZ = currentVelocity.getZ()
+                + (desiredMovement.getZ() - currentVelocity.getZ())
+                * acceleration;
+
         double verticalVelocity = currentVelocity.getY();
 
         if (input.jumping() && mob.isOnGround()) {
@@ -98,9 +111,9 @@ public class MobMovementController {
         }
 
         mob.setVelocity(new Vector(
-                movement.getX(),
+                horizontalX,
                 verticalVelocity,
-                movement.getZ()
+                horizontalZ
         ));
     }
 }
