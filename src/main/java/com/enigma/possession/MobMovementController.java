@@ -56,7 +56,7 @@ public class MobMovementController {
             return;
         }
 
-        if (!mob.isValid() || !player.isOnline()) {
+        if (!mob.isValid() || mob.isDead() || !player.isOnline()) {
             return;
         }
 
@@ -84,8 +84,19 @@ public class MobMovementController {
                 Math.sin(radians)
         );
 
-        Vector desiredMovement = forward.multiply(input.forward())
-                .add(right.multiply(input.sideways()));
+        double sideways = Math.max(
+                -1.0,
+                Math.min(1.0, input.sideways())
+        );
+
+        double forwardInput = Math.max(
+                -1.0,
+                Math.min(1.0, input.forward())
+        );
+
+        Vector desiredMovement = forward
+                .multiply(forwardInput)
+                .add(right.multiply(sideways));
 
         if (desiredMovement.lengthSquared() > 1.0) {
             desiredMovement.normalize();
@@ -125,7 +136,8 @@ public class MobMovementController {
         );
 
         if (!input.jumping()) {
-            jumpLocks.put(playerId, false);
+            jumpLocks.remove(playerId);
+
         } else if (!jumpLocked && mob.isOnGround()) {
             verticalVelocity = JUMP_POWER;
             jumpLocks.put(playerId, true);
