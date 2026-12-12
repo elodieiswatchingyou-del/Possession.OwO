@@ -16,6 +16,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -23,13 +24,17 @@ import java.util.UUID;
 
 public class PossessionPlugin extends JavaPlugin implements Listener {
 
-    private final Map<UUID, PossessionSession> sessions = new HashMap<>();
-    private final Map<UUID, UUID> mobOwners = new HashMap<>();
+    private final Map<UUID, PossessionSession> sessions =
+            new HashMap<>();
+
+    private final Map<UUID, UUID> mobOwners =
+            new HashMap<>();
 
     private NetworkInputProbe inputProbe;
     private BukkitTask controlTask;
 
     private static class PossessionSession {
+
         private final UUID mobId;
         private final boolean originalAI;
         private final GameMode originalGameMode;
@@ -43,6 +48,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             this.originalLocation = player.getLocation().clone();
 
             Entity target = player.getSpectatorTarget();
+
             this.originalSpectatorTarget =
                     target == null ? null : target.getUniqueId();
         }
@@ -78,8 +84,14 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
         for (Map.Entry<UUID, PossessionSession> entry :
                 new HashMap<>(sessions).entrySet()) {
+
             Player player = Bukkit.getPlayer(entry.getKey());
-            restoreSession(player, entry.getValue(), false);
+
+            restoreSession(
+                    player,
+                    entry.getValue(),
+                    false
+            );
         }
 
         sessions.clear();
@@ -105,22 +117,31 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             PossessionSession session = entry.getValue();
 
             Player player = Bukkit.getPlayer(playerId);
-            Entity entity = Bukkit.getEntity(session.mobId);
 
             if (player == null || !player.isOnline()) {
                 continue;
             }
 
-            if (!(entity instanceof Mob mob) || !mob.isValid()) {
+            Entity entity = Bukkit.getEntity(session.mobId);
+
+            if (!(entity instanceof Mob mob)
+                    || !mob.isValid()
+                    || mob.isDead()) {
+
                 release(player);
+
                 player.sendMessage(
                         "§cThe possessed mob is no longer available."
                 );
+
                 continue;
             }
 
-            PlayerInputState input = inputProbe.getInputState(player);
-            PlayerLookState lookState = inputProbe.getLookState(player);
+            PlayerInputState input =
+                    inputProbe.getInputState(player);
+
+            PlayerLookState lookState =
+                    inputProbe.getLookState(player);
 
             MobMovementController.applyInput(
                     mob,
@@ -182,13 +203,17 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
                 8.0,
                 0.3,
                 entity -> entity instanceof Mob
+                        && entity.isValid()
+                        && !entity.isDead()
         );
 
         if (result == null
                 || !(result.getHitEntity() instanceof Mob mob)) {
+
             player.sendMessage(
                     "§cNo mob found in your crosshair (8 blocks)."
             );
+
             return true;
         }
 
@@ -221,9 +246,11 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         player.sendMessage(
                 "§aPossessing: §f" + mob.getType().name()
         );
+
         player.sendMessage(
                 "§7Your camera is now following the mob."
         );
+
         player.sendMessage(
                 "§7Use /unpossess to return."
         );
@@ -232,6 +259,10 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     }
 
     private void release(Player player) {
+        if (player == null) {
+            return;
+        }
+
         PossessionSession session =
                 sessions.remove(player.getUniqueId());
 
@@ -252,50 +283,49 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             PossessionSession session,
             boolean notify
     ) {
-        // 清理玩家的移动状态，包括跳跃锁
         MobMovementController.clear(player);
 
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
-            mob.setVelocity(
-                    new org.bukkit.util.Vector(0, 0, 0)
-            );
-
+            mob.setVelocity(new Vector(0, 0, 0));
             mob.setAI(session.originalAI);
 
             MobAttackController.clear(mob);
         }
 
-        if (player != null && player.isOnline()) {
-            player.setSpectatorTarget(null);
-            player.setGameMode(session.originalGameMode);
-            player.teleport(session.originalLocation);
+        if (player == null || !player.isOnline()) {
+            return;
+        }
 
-            if (session.originalGameMode == GameMode.SPECTATOR
-                    && session.originalSpectatorTarget != null) {
+        player.setSpectatorTarget(null);
+        player.setGameMode(session.originalGameMode);
+        player.teleport(session.originalLocation);
 
-                Entity oldTarget = Bukkit.getEntity(
-                        session.originalSpectatorTarget
-                );
+        if (session.originalGameMode == GameMode.SPECTATOR
+                && session.originalSpectatorTarget != null) {
 
-                if (oldTarget != null && oldTarget.isValid()) {
-                    player.setSpectatorTarget(oldTarget);
-                }
+            Entity oldTarget = Bukkit.getEntity(
+                    session.originalSpectatorTarget
+            );
+
+            if (oldTarget != null && oldTarget.isValid()) {
+                player.setSpectatorTarget(oldTarget);
             }
+        }
 
-            for (Player viewer : Bukkit.getOnlinePlayers()) {
-                if (!viewer.equals(player)) {
-                    viewer.showPlayer(this, player);
-                }
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(player)) {
+                viewer.showPlayer(this, player);
             }
+        }
 
-            if (notify) {
-                player.sendMessage("§aPossession ended.");
-                player.sendMessage(
-                        "§7Your original game mode and location were restored."
-                );
-            }
+        if (notify) {
+            player.sendMessage("§aPossession ended.");
+
+            player.sendMessage(
+                    "§7Your original game mode and location were restored."
+            );
         }
     }
 
