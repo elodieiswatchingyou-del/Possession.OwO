@@ -42,11 +42,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, PlayerLookState> lookStates =
             new ConcurrentHashMap<>();
 
-    // 已经被主线程确认的攻击请求数量
     private final ConcurrentHashMap<UUID, Integer> attackCounts =
             new ConcurrentHashMap<>();
 
-    // 已经被主线程确认的右键交互请求数量
     private final ConcurrentHashMap<UUID, Integer> interactionCounts =
             new ConcurrentHashMap<>();
 
@@ -120,13 +118,13 @@ public class NetworkInputProbe implements Listener {
 
         return lookStates.getOrDefault(
                 player.getUniqueId(),
-                PlayerLookState.empty()
+                new PlayerLookState(
+                        player.getLocation().getYaw(),
+                        player.getLocation().getPitch()
+                )
         );
     }
 
-    /**
-     * 获取一次攻击请求。
-     */
     public boolean consumeAttack(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
             return false;
@@ -149,9 +147,6 @@ public class NetworkInputProbe implements Listener {
         return consumed.get();
     }
 
-    /**
-     * 获取一次右键交互请求。
-     */
     public boolean consumeInteraction(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
             return false;
@@ -279,9 +274,7 @@ public class NetworkInputProbe implements Listener {
 
         if (action.contains("START_SPRINTING")) {
             updateSprintState(record, true);
-        }
-
-        else if (action.contains("STOP_SPRINTING")) {
+        } else if (action.contains("STOP_SPRINTING")) {
             updateSprintState(record, false);
         }
     }
@@ -425,13 +418,9 @@ public class NetworkInputProbe implements Listener {
 
                                             if (packetName.contains("PlayerInput")) {
                                                 state = parseInputPacket(msg);
-                                            }
-
-                                            else if (packetName.contains("MovePlayer")) {
+                                            } else if (packetName.contains("MovePlayer")) {
                                                 lookState = parseLookPacket(msg);
-                                            }
-
-                                            else if (packetName.contains("PlayerCommand")) {
+                                            } else if (packetName.contains("PlayerCommand")) {
                                                 Object action = readMember(
                                                         msg,
                                                         "getAction",
@@ -441,9 +430,7 @@ public class NetworkInputProbe implements Listener {
                                                 packetData = action == null
                                                         ? msg.toString()
                                                         : action.toString();
-                                            }
-
-                                            else if (packetName.contains("Interact")) {
+                                            } else if (packetName.contains("Interact")) {
                                                 Object action = readMember(
                                                         msg,
                                                         "getAction",
@@ -741,4 +728,3 @@ public class NetworkInputProbe implements Listener {
         return fields;
     }
 }
-
