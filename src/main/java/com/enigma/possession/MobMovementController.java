@@ -1,7 +1,6 @@
 
 package com.enigma.possession;
 
-import org.bukkit.Location;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -47,14 +46,13 @@ public class MobMovementController {
             return;
         }
 
-        // 水平朝向
+        // 获取玩家视角
         float yaw = lookState.yaw();
-
-        mob.setRotation(yaw, 0.0f);
-
-        // 保存玩家垂直视角，供后续头部视角控制使用
         float pitch = Math.max(-90.0f,
                 Math.min(90.0f, lookState.pitch()));
+
+        // 同时设置 Mob 的水平和垂直旋转
+        mob.setRotation(yaw, pitch);
 
         // 根据水平朝向计算移动方向
         double radians = Math.toRadians(yaw);
@@ -91,9 +89,8 @@ public class MobMovementController {
 
         movement.multiply(speed);
 
-        // 保留重力产生的垂直速度
+        // 保留垂直速度和重力
         Vector currentVelocity = mob.getVelocity();
-
         double verticalVelocity = currentVelocity.getY();
 
         if (input.jumping() && mob.isOnGround()) {
