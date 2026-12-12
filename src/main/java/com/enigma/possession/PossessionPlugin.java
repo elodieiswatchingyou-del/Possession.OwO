@@ -76,6 +76,13 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         getLogger().info("Possession disabled!");
     }
 
+    /**
+     * Checks whether a player is currently possessing a mob.
+     */
+    public boolean isPossessing(Player player) {
+        return sessions.containsKey(player.getUniqueId());
+    }
+
     @Override
     public boolean onCommand(
             CommandSender sender,
