@@ -113,16 +113,20 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
             if (!(entity instanceof Mob mob) || !mob.isValid()) {
                 release(player);
-                player.sendMessage("§cThe possessed mob is no longer available.");
+                player.sendMessage(
+                        "§cThe possessed mob is no longer available."
+                );
                 continue;
             }
 
             PlayerInputState input = inputProbe.getInputState(player);
+            PlayerLookState lookState = inputProbe.getLookState(player);
 
             MobMovementController.applyInput(
                     mob,
                     player,
-                    input
+                    input,
+                    lookState
             );
         }
     }
@@ -135,7 +139,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             String[] args
     ) {
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("This command can only be used by a player.");
+            sender.sendMessage(
+                    "This command can only be used by a player."
+            );
             return true;
         }
 
@@ -160,7 +166,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         UUID playerId = player.getUniqueId();
 
         if (sessions.containsKey(playerId)) {
-            player.sendMessage("§eYou are already possessing a mob.");
+            player.sendMessage(
+                    "§eYou are already possessing a mob."
+            );
             return true;
         }
 
@@ -172,19 +180,25 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
                 entity -> entity instanceof Mob
         );
 
-        if (result == null || !(result.getHitEntity() instanceof Mob mob)) {
-            player.sendMessage("§cNo mob found in your crosshair (8 blocks).");
+        if (result == null
+                || !(result.getHitEntity() instanceof Mob mob)) {
+            player.sendMessage(
+                    "§cNo mob found in your crosshair (8 blocks)."
+            );
             return true;
         }
 
         UUID mobId = mob.getUniqueId();
 
         if (mobOwners.containsKey(mobId)) {
-            player.sendMessage("§cThis mob is already being possessed.");
+            player.sendMessage(
+                    "§cThis mob is already being possessed."
+            );
             return true;
         }
 
-        PossessionSession session = new PossessionSession(player, mob);
+        PossessionSession session =
+                new PossessionSession(player, mob);
 
         sessions.put(playerId, session);
         mobOwners.put(mobId, playerId);
@@ -200,18 +214,27 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             }
         }
 
-        player.sendMessage("§aPossessing: §f" + mob.getType().name());
-        player.sendMessage("§7Your camera is now following the mob.");
-        player.sendMessage("§7Use /unpossess to return.");
+        player.sendMessage(
+                "§aPossessing: §f" + mob.getType().name()
+        );
+        player.sendMessage(
+                "§7Your camera is now following the mob."
+        );
+        player.sendMessage(
+                "§7Use /unpossess to return."
+        );
 
         return true;
     }
 
     private void release(Player player) {
-        PossessionSession session = sessions.remove(player.getUniqueId());
+        PossessionSession session =
+                sessions.remove(player.getUniqueId());
 
         if (session == null) {
-            player.sendMessage("§eYou are not possessing anything.");
+            player.sendMessage(
+                    "§eYou are not possessing anything."
+            );
             return;
         }
 
@@ -228,7 +251,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
-            mob.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
+            mob.setVelocity(
+                    new org.bukkit.util.Vector(0, 0, 0)
+            );
             mob.setAI(session.originalAI);
         }
 
@@ -239,6 +264,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
             if (session.originalGameMode == GameMode.SPECTATOR
                     && session.originalSpectatorTarget != null) {
+
                 Entity oldTarget = Bukkit.getEntity(
                         session.originalSpectatorTarget
                 );
@@ -279,7 +305,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
-        PossessionSession session = sessions.remove(player.getUniqueId());
+
+        PossessionSession session =
+                sessions.remove(player.getUniqueId());
 
         if (session != null) {
             mobOwners.remove(session.mobId);
