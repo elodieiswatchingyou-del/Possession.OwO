@@ -1,0 +1,6 @@
+name: Possession
+version: 1.0.0
+main: com.enigma.possession.PossessionPlugin
+api-version: '1.21'
+author: Enigma
+description: A mob possession plugin for Youer
