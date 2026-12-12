@@ -36,10 +36,7 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentLinkedQueue<PacketRecord> pendingPackets =
             new ConcurrentLinkedQueue<>();
 
-    private final ConcurrentHashMap<UUID, String> lastInputStates =
-            new ConcurrentHashMap<>();
-
-    private final ConcurrentHashMap<UUID, Boolean> sprintStates =
+    private final ConcurrentHashMap<UUID, PlayerInputState> inputStates =
             new ConcurrentHashMap<>();
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -50,17 +47,20 @@ public class NetworkInputProbe implements Listener {
         private final UUID playerId;
         private final String playerName;
         private final String packetName;
+        private final PlayerInputState inputState;
         private final String packetData;
 
         private PacketRecord(
                 UUID playerId,
                 String playerName,
                 String packetName,
+                PlayerInputState inputState,
                 String packetData
         ) {
             this.playerId = playerId;
             this.playerName = playerName;
             this.packetName = packetName;
+            this.inputState = inputState;
             this.packetData = packetData;
         }
     }
@@ -82,6 +82,21 @@ public class NetworkInputProbe implements Listener {
         }
     }
 
+    /**
+     * Get the latest input state of a possessing player.
+     * Call this method from the Bukkit main thread.
+     */
+    public PlayerInputState getInputState(Player player) {
+        if (player == null || !plugin.isPossessing(player)) {
+            return PlayerInputState.empty();
+        }
+
+        return inputStates.getOrDefault(
+                player.getUniqueId(),
+                PlayerInputState.empty()
+        );
+    }
+
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         scheduleInstall(event.getPlayer());
@@ -95,8 +110,7 @@ public class NetworkInputProbe implements Listener {
                 key -> key.startsWith(playerId.toString())
         );
 
-        lastInputStates.remove(playerId);
-        sprintStates.remove(playerId);
+        inputStates.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -114,19 +128,20 @@ public class NetworkInputProbe implements Listener {
             }
 
             if (!plugin.isPossessing(player)) {
+                inputStates.remove(record.playerId);
                 continue;
             }
 
-            if (record.packetName.contains("PlayerInput")) {
-                String previous = lastInputStates.put(
+            if (record.inputState != null) {
+                PlayerInputState previous = inputStates.put(
                         record.playerId,
-                        record.packetData
+                        record.inputState
                 );
 
-                if (!record.packetData.equals(previous)) {
+                if (!record.inputState.equals(previous)) {
                     plugin.getLogger().info(
                             "[InputProbe] " + record.playerName
-                                    + " input: " + record.packetData
+                                    + " input: " + record.inputState
                     );
                 }
             }
@@ -164,17 +179,28 @@ public class NetworkInputProbe implements Listener {
             PacketRecord record,
             boolean sprinting
     ) {
-        Boolean previous = sprintStates.put(
-                record.playerId,
-                sprinting
-        );
+        inputStates.compute(record.playerId, (id, previous) -> {
+            PlayerInputState oldState = previous == null
+                    ? PlayerInputState.empty()
+                    : previous;
 
-        if (previous == null || previous != sprinting) {
-            plugin.getLogger().info(
-                    "[InputProbe] " + record.playerName
-                            + " sprint: " + sprinting
+            PlayerInputState newState = new PlayerInputState(
+                    oldState.sideways(),
+                    oldState.forward(),
+                    oldState.jumping(),
+                    oldState.sneaking(),
+                    sprinting
             );
-        }
+
+            if (oldState.sprinting() != sprinting) {
+                plugin.getLogger().info(
+                        "[InputProbe] " + record.playerName
+                                + " sprint: " + sprinting
+                );
+            }
+
+            return newState;
+        });
     }
 
     public void shutdown() {
@@ -210,8 +236,7 @@ public class NetworkInputProbe implements Listener {
 
         pendingPackets.clear();
         detectedPackets.clear();
-        lastInputStates.clear();
-        sprintStates.clear();
+        inputStates.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -277,10 +302,11 @@ public class NetworkInputProbe implements Listener {
                                                 || packetName.contains("MovePlayer")
                                                 || packetName.contains("PlayerCommand")) {
 
+                                            PlayerInputState state = null;
                                             String packetData = "";
 
                                             if (packetName.contains("PlayerInput")) {
-                                                packetData = describePacket(msg);
+                                                state = parseInputPacket(msg);
                                             }
 
                                             else if (packetName.contains("PlayerCommand")) {
@@ -300,6 +326,7 @@ public class NetworkInputProbe implements Listener {
                                                             playerId,
                                                             playerName,
                                                             packetName,
+                                                            state,
                                                             packetData
                                                     )
                                             );
@@ -331,27 +358,59 @@ public class NetworkInputProbe implements Listener {
         }
     }
 
-    private String describePacket(Object packet) {
-        Object sideways = readMember(
-                packet, "getXxa", "xxa", "sideways"
+    private PlayerInputState parseInputPacket(Object packet) {
+        Object input = readMember(
+                packet,
+                "input",
+                "getInput"
         );
 
-        Object forward = readMember(
-                packet, "getZza", "zza", "forward"
+        if (input == null) {
+            return null;
+        }
+
+        boolean forward = readBoolean(input, "forward");
+        boolean backward = readBoolean(input, "backward");
+        boolean left = readBoolean(input, "left");
+        boolean right = readBoolean(input, "right");
+
+        boolean jumping = readBoolean(
+                input,
+                "jump",
+                "jumping"
         );
 
-        Object jumping = readMember(
-                packet, "isJumping", "jumping"
+        boolean sneaking = readBoolean(
+                input,
+                "shift",
+                "sneaking"
         );
 
-        Object sneaking = readMember(
-                packet, "isShiftKeyDown", "sneaking"
+        boolean sprinting = readBoolean(
+                input,
+                "sprint",
+                "sprinting"
         );
 
-        return "sideways=" + valueOrUnknown(sideways)
-                + ", forward=" + valueOrUnknown(forward)
-                + ", jump=" + valueOrUnknown(jumping)
-                + ", sneak=" + valueOrUnknown(sneaking);
+        float sideways = (right ? 1.0f : 0.0f)
+                - (left ? 1.0f : 0.0f);
+
+        float forwardValue = (forward ? 1.0f : 0.0f)
+                - (backward ? 1.0f : 0.0f);
+
+        return new PlayerInputState(
+                sideways,
+                forwardValue,
+                jumping,
+                sneaking,
+                sprinting
+        );
+    }
+
+    private boolean readBoolean(Object owner, String... names) {
+        Object value = readMember(owner, names);
+
+        return value instanceof Boolean && (Boolean) value;
     }
 
     private Object readMember(Object owner, String... names) {
@@ -395,10 +454,6 @@ public class NetworkInputProbe implements Listener {
         }
 
         return null;
-    }
-
-    private String valueOrUnknown(Object value) {
-        return value == null ? "unknown" : String.valueOf(value);
     }
 
     private Channel findChannel(Player player) throws Exception {
