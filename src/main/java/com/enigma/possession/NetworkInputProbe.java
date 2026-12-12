@@ -35,6 +35,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentLinkedQueue<PacketRecord> pendingPackets =
             new ConcurrentLinkedQueue<>();
 
+    private final ConcurrentHashMap<UUID, String> lastInputStates =
+            new ConcurrentHashMap<>();
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -43,15 +46,18 @@ public class NetworkInputProbe implements Listener {
         private final UUID playerId;
         private final String playerName;
         private final String packetName;
+        private final String packetData;
 
         private PacketRecord(
                 UUID playerId,
                 String playerName,
-                String packetName
+                String packetName,
+                String packetData
         ) {
             this.playerId = playerId;
             this.playerName = playerName;
             this.packetName = packetName;
+            this.packetData = packetData;
         }
     }
 
@@ -79,9 +85,13 @@ public class NetworkInputProbe implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        String prefix = event.getPlayer().getUniqueId().toString();
+        UUID playerId = event.getPlayer().getUniqueId();
 
-        detectedPackets.removeIf(key -> key.startsWith(prefix));
+        detectedPackets.removeIf(
+                key -> key.startsWith(playerId.toString())
+        );
+
+        lastInputStates.remove(playerId);
     }
 
     private void processPendingPackets() {
@@ -102,15 +112,27 @@ public class NetworkInputProbe implements Listener {
                 continue;
             }
 
-            String key = record.playerId + ":" + record.packetName;
-
-            if (detectedPackets.add(key)) {
-                plugin.getLogger().info(
-                        "[InputProbe] Possessing player "
-                                + record.playerName
-                                + " -> "
-                                + record.packetName
+            if (record.packetName.contains("PlayerInput")) {
+                String previous = lastInputStates.put(
+                        record.playerId,
+                        record.packetData
                 );
+
+                if (!record.packetData.equals(previous)) {
+                    plugin.getLogger().info(
+                            "[InputProbe] " + record.playerName
+                                    + " input: " + record.packetData
+                    );
+                }
+            } else {
+                String key = record.playerId + ":" + record.packetName;
+
+                if (detectedPackets.add(key)) {
+                    plugin.getLogger().info(
+                            "[InputProbe] " + record.playerName
+                                    + " -> " + record.packetName
+                    );
+                }
             }
         }
     }
@@ -148,6 +170,7 @@ public class NetworkInputProbe implements Listener {
 
         pendingPackets.clear();
         detectedPackets.clear();
+        lastInputStates.clear();
     }
 
     private void scheduleInstall(Player player) {
@@ -212,11 +235,17 @@ public class NetworkInputProbe implements Listener {
                                         if (packetName.contains("PlayerInput")
                                                 || packetName.contains("MovePlayer")) {
 
+                                            String packetData =
+                                                    packetName.contains("PlayerInput")
+                                                            ? describePacket(msg)
+                                                            : "";
+
                                             pendingPackets.offer(
                                                     new PacketRecord(
                                                             playerId,
                                                             playerName,
-                                                            packetName
+                                                            packetName,
+                                                            packetData
                                                     )
                                             );
                                         }
@@ -245,6 +274,72 @@ public class NetworkInputProbe implements Listener {
                             + player.getName() + ": " + e.getMessage()
             );
         }
+    }
+
+    private String describePacket(Object packet) {
+        StringBuilder result = new StringBuilder();
+
+        for (Field field : getAllFields(packet.getClass())) {
+            try {
+                field.setAccessible(true);
+
+                Object value = field.get(packet);
+
+                if (value == null) {
+                    continue;
+                }
+
+                if (result.length() > 0) {
+                    result.append(", ");
+                }
+
+                result.append(field.getName()).append("={");
+
+                boolean foundNestedField = false;
+
+                for (Field nested : getAllFields(value.getClass())) {
+                    if (Modifier.isStatic(nested.getModifiers())) {
+                        continue;
+                    }
+
+                    try {
+                        nested.setAccessible(true);
+
+                        Object nestedValue = nested.get(value);
+
+                        if (nestedValue == null) {
+                            continue;
+                        }
+
+                        if (foundNestedField) {
+                            result.append(", ");
+                        }
+
+                        result.append(nested.getName())
+                                .append("=")
+                                .append(nestedValue);
+
+                        foundNestedField = true;
+
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (!foundNestedField) {
+                    result.append(value);
+                }
+
+                result.append("}");
+
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (result.length() == 0) {
+            return packet.getClass().getSimpleName();
+        }
+
+        return result.toString();
     }
 
     private Channel findChannel(Player player) throws Exception {
@@ -353,6 +448,10 @@ public class NetworkInputProbe implements Listener {
 
             type = type.getSuperclass();
         }
+
+        return fields;
+    }
+}
 
         return fields;
     }
