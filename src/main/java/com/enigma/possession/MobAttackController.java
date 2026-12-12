@@ -2,7 +2,6 @@
 package com.enigma.possession;
 
 import org.bukkit.Location;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.util.RayTraceResult;
@@ -16,7 +15,8 @@ public class MobAttackController {
 
     private static final double ATTACK_RANGE = 3.5;
     private static final double ATTACK_DAMAGE = 3.0;
-    private static final long ATTACK_COOLDOWN = 600L;
+    private static final long ATTACK_COOLDOWN_NANOS =
+            600_000_000L;
 
     private static final Map<UUID, Long> lastAttackTimes =
             new ConcurrentHashMap<>();
@@ -30,12 +30,12 @@ public class MobAttackController {
         }
 
         UUID mobId = mob.getUniqueId();
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         Long lastAttack = lastAttackTimes.get(mobId);
 
         if (lastAttack != null
-                && now - lastAttack < ATTACK_COOLDOWN) {
+                && now - lastAttack < ATTACK_COOLDOWN_NANOS) {
             return false;
         }
 
@@ -56,9 +56,7 @@ public class MobAttackController {
             return false;
         }
 
-        Entity hitEntity = result.getHitEntity();
-
-        if (!(hitEntity instanceof LivingEntity target)) {
+        if (!(result.getHitEntity() instanceof LivingEntity target)) {
             return false;
         }
 
