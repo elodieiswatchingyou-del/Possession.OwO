@@ -17,7 +17,9 @@ import org.bukkit.scheduler.BukkitTask;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -131,9 +133,9 @@ public class NetworkInputProbe implements Listener {
             return false;
         }
 
-        attackCounts.computeIfPresent(playerId, (id, oldCount) -> {
-            return oldCount <= 1 ? null : oldCount - 1;
-        });
+        attackCounts.computeIfPresent(playerId, (id, oldCount) ->
+                oldCount <= 1 ? null : oldCount - 1
+        );
 
         return true;
     }
@@ -179,17 +181,11 @@ public class NetworkInputProbe implements Listener {
             }
 
             if (record.lookState != null) {
-                lookStates.put(
-                        record.playerId,
-                        record.lookState
-                );
+                lookStates.put(record.playerId, record.lookState);
             }
 
             if (record.inputState != null) {
-                inputStates.put(
-                        record.playerId,
-                        record.inputState
-                );
+                inputStates.put(record.playerId, record.inputState);
             }
 
             if (record.packetName.contains("PlayerCommand")) {
@@ -238,22 +234,29 @@ public class NetworkInputProbe implements Listener {
     }
 
     private void scheduleInstall(Player player) {
-        if (closed.get()) {
+        scheduleInstall(player, 20);
+    }
+
+    private void scheduleInstall(Player player, int retriesLeft) {
+        if (closed.get() || player == null) {
             return;
         }
 
         Bukkit.getScheduler().runTaskLater(
                 plugin,
                 () -> {
-                    if (!closed.get()) {
-                        install(player);
+                    if (closed.get()
+                            || !player.isOnline()) {
+                        return;
                     }
+
+                    install(player, retriesLeft);
                 },
-                2L
+                retriesLeft == 20 ? 2L : 10L
         );
     }
 
-    private void install(Player player) {
+    private void install(Player player, int retriesLeft) {
         if (closed.get() || !player.isOnline()) {
             return;
         }
@@ -262,10 +265,16 @@ public class NetworkInputProbe implements Listener {
             Channel channel = findChannel(player);
 
             if (channel == null || !channel.isOpen()) {
-                plugin.getLogger().warning(
-                        "[InputProbe] Cannot find channel for "
-                                + player.getName()
-                );
+
+                if (retriesLeft > 0) {
+                    scheduleInstall(player, retriesLeft - 1);
+                } else {
+                    plugin.getLogger().warning(
+                            "[InputProbe] Could not find an open channel for "
+                                    + player.getName()
+                    );
+                }
+
                 return;
             }
 
@@ -562,10 +571,27 @@ public class NetworkInputProbe implements Listener {
         return null;
     }
 
+    /*
+     * Find the player's Netty channel.
+     *
+     * Depending on the server implementation, getHandle() may lead to:
+     *
+     * ServerPlayer
+     *   -> ServerGamePacketListenerImpl
+     *       -> Connection
+     *           -> Channel
+     *
+     * Or the "connection" field may already be the Connection object.
+     */
     private Channel findChannel(Player player) throws Exception {
+
         Object handle = player.getClass()
                 .getMethod("getHandle")
                 .invoke(player);
+
+        if (handle == null) {
+            return null;
+        }
 
         Object packetListener = findObjectByTypeName(
                 handle,
@@ -583,6 +609,14 @@ public class NetworkInputProbe implements Listener {
             return null;
         }
 
+        // Important: packetListener may itself already be Connection.
+        Channel channel = findChannelInObject(packetListener);
+
+        if (channel != null) {
+            return channel;
+        }
+
+        // Otherwise, locate the Connection inside the packet listener.
         Object connection = findObjectByTypeName(
                 packetListener,
                 "Connection"
@@ -599,14 +633,47 @@ public class NetworkInputProbe implements Listener {
             return null;
         }
 
-        Object channel = findObjectByType(
-                connection,
+        return findChannelInObject(connection);
+    }
+
+    private Channel findChannelInObject(Object owner) {
+
+        if (owner == null) {
+            return null;
+        }
+
+        if (owner instanceof Channel) {
+            return (Channel) owner;
+        }
+
+        // First try a direct Channel field.
+        Object directChannel = findObjectByType(
+                owner,
                 Channel.class
         );
 
-        return channel instanceof Channel
-                ? (Channel) channel
-                : null;
+        if (directChannel instanceof Channel) {
+            return (Channel) directChannel;
+        }
+
+        // Some implementations wrap the connection one level deeper.
+        Object nestedConnection = findObjectByTypeName(
+                owner,
+                "Connection"
+        );
+
+        if (nestedConnection != null && nestedConnection != owner) {
+            Object nestedChannel = findObjectByType(
+                    nestedConnection,
+                    Channel.class
+            );
+
+            if (nestedChannel instanceof Channel) {
+                return (Channel) nestedChannel;
+            }
+        }
+
+        return null;
     }
 
     private Object findObjectByTypeName(
