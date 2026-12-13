@@ -593,85 +593,79 @@ public class NetworkInputProbe implements Listener {
     }
 
     /*
-     * Find the player's Netty channel.
+     * Resolve the live Netty channel from Bukkit's CraftPlayer handle.
      *
-     * The connection field may itself already be a Connection object.
-     * We first try the known Minecraft connection structure, then use
-     * a limited object traversal as a fallback.
+     * Minecraft 1.21.1 normally uses:
+     * CraftPlayer -> ServerPlayer.connection
+     *              -> ServerGamePacketListenerImpl.connection
+     *              -> Connection.channel
+     *
+     * Youer may subclass or wrap these objects, so this resolver checks
+     * inherited fields, channel accessors, and connection-named wrappers.
      */
-    private Channel findChannel(Player player) throws Exception {
-
-        Object handle = player.getClass()
-                .getMethod("getHandle")
-                .invoke(player);
-
-        if (handle == null) {
+    private Channel findChannel(Player player) {
+        if (player == null) {
             return null;
         }
 
-        Object packetListener = findObjectByTypeName(
-                handle,
-                "ServerGamePacketListenerImpl"
-        );
-
-        if (packetListener == null) {
-            packetListener = findFieldValue(
-                    handle,
-                    "connection"
+        Object handle = invokeHandle(player);
+        if (handle == null) {
+            plugin.getLogger().fine(
+                    "[InputProbe] Could not resolve server handle for "
+                            + player.getName()
             );
+            return null;
         }
 
-        if (packetListener != null) {
-            Channel channel = findChannelDeep(packetListener);
+        Channel channel = findChannelDeep(handle);
+        if (channel != null && channel.isOpen() && channel.isActive()) {
+            return channel;
+        }
 
-            if (channel != null) {
-                return channel;
-            }
+        return null;
+    }
 
-            Object connection = findObjectByTypeName(
-                    packetListener,
-                    "Connection"
-            );
+    private Object invokeHandle(Player player) {
+        Class<?> type = player.getClass();
 
-            if (connection == null
-                    && packetListener.getClass()
-                    .getSimpleName()
-                    .contains("Connection")) {
-                connection = packetListener;
-            }
-
-            if (connection == null) {
-                connection = findFieldValue(
-                        packetListener,
-                        "connection"
+        while (type != null && type != Object.class) {
+            try {
+                Method method = type.getDeclaredMethod("getHandle");
+                if (method.trySetAccessible()) {
+                    Object handle = method.invoke(player);
+                    if (handle != null) {
+                        return handle;
+                    }
+                }
+            } catch (NoSuchMethodException ignored) {
+            } catch (Throwable error) {
+                plugin.getLogger().fine(
+                        "[InputProbe] getHandle reflection failed: "
+                                + error.getClass().getSimpleName()
                 );
             }
-
-            if (connection != null) {
-                channel = findChannelDeep(connection);
-
-                if (channel != null) {
-                    return channel;
-                }
-            }
+            type = type.getSuperclass();
         }
 
-        // Final fallback: search the Minecraft player object graph.
-        return findChannelDeep(handle);
+        try {
+            Method method = player.getClass().getMethod("getHandle");
+            return method.invoke(player);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /*
-     * Searches a limited number of Minecraft network objects.
-     * It does not recursively inspect arbitrary Bukkit or Java objects.
+     * Searches a bounded connection object graph. Unlike the previous
+     * implementation, it also follows non-Minecraft wrapper classes when
+     * the field name or runtime type identifies a network connection.
      */
     private Channel findChannelDeep(Object owner) {
-
         if (owner == null) {
             return null;
         }
 
         Queue<Object> queue = new ArrayDeque<>();
-
         Set<Object> visited = Collections.newSetFromMap(
                 new IdentityHashMap<>()
         );
@@ -679,10 +673,9 @@ public class NetworkInputProbe implements Listener {
         queue.offer(owner);
 
         int inspected = 0;
-        final int MAX_OBJECTS = 100;
+        final int MAX_OBJECTS = 500;
 
         while (!queue.isEmpty() && inspected < MAX_OBJECTS) {
-
             Object current = queue.poll();
 
             if (current == null || !visited.add(current)) {
@@ -691,37 +684,27 @@ public class NetworkInputProbe implements Listener {
 
             inspected++;
 
-            if (current instanceof Channel) {
-                return (Channel) current;
+            if (current instanceof Channel channel) {
+                if (channel.isOpen() && channel.isActive()) {
+                    return channel;
+                }
+                continue;
+            }
+
+            Channel accessorChannel = invokeChannelAccessor(current);
+            if (accessorChannel != null
+                    && accessorChannel.isOpen()
+                    && accessorChannel.isActive()) {
+                return accessorChannel;
             }
 
             for (Field field : getAllFields(current.getClass())) {
-
                 if (Modifier.isStatic(field.getModifiers())) {
                     continue;
                 }
 
                 Class<?> fieldType = field.getType();
-
-                // First look for a direct Netty Channel field.
-                if (Channel.class.isAssignableFrom(fieldType)) {
-
-                    try {
-                        if (field.trySetAccessible()) {
-                            Object value = field.get(current);
-
-                            if (value instanceof Channel) {
-                                return (Channel) value;
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    }
-
-                    continue;
-                }
-
-                // Only traverse Minecraft objects.
-                if (!isMinecraftClass(fieldType)) {
+                if (fieldType.isPrimitive() || fieldType.isEnum()) {
                     continue;
                 }
 
@@ -731,23 +714,90 @@ public class NetworkInputProbe implements Listener {
                     }
 
                     Object value = field.get(current);
-
-                    if (value == null) {
+                    if (value == null || value == current) {
                         continue;
                     }
 
-                    if (value instanceof Channel) {
-                        return (Channel) value;
+                    if (value instanceof Channel channel) {
+                        if (channel.isOpen() && channel.isActive()) {
+                            return channel;
+                        }
+                        continue;
                     }
 
-                    if (isMinecraftClass(value.getClass())
+                    String fieldName = field.getName().toLowerCase();
+                    String declaredType = fieldType.getName().toLowerCase();
+                    String runtimeType =
+                            value.getClass().getName().toLowerCase();
+
+                    boolean connectionNamed =
+                            fieldName.contains("connection")
+                                    || fieldName.contains("channel")
+                                    || fieldName.contains("listener")
+                                    || fieldName.contains("network");
+
+                    boolean networkObject =
+                            declaredType.startsWith("net.minecraft.")
+                                    || declaredType.startsWith("io.netty.")
+                                    || declaredType.contains("connection")
+                                    || declaredType.contains("packetlistener")
+                                    || runtimeType.startsWith("net.minecraft.")
+                                    || runtimeType.startsWith("io.netty.")
+                                    || runtimeType.contains("connection")
+                                    || runtimeType.contains("packetlistener");
+
+                    if ((connectionNamed || networkObject)
                             && !visited.contains(value)) {
                         queue.offer(value);
                     }
-
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
+                    // Some server implementation fields are inaccessible.
                 }
             }
+        }
+
+        return null;
+    }
+
+    /*
+     * Some server builds expose the channel through getChannel()/channel()
+     * rather than a field. Only methods explicitly returning Netty Channel
+     * and named as channel accessors are considered.
+     */
+    private Channel invokeChannelAccessor(Object owner) {
+        if (owner == null) {
+            return null;
+        }
+
+        Class<?> type = owner.getClass();
+
+        while (type != null && type != Object.class) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.getParameterCount() != 0
+                        || !Channel.class.isAssignableFrom(
+                                method.getReturnType())) {
+                    continue;
+                }
+
+                String name = method.getName().toLowerCase();
+                if (!name.contains("channel")) {
+                    continue;
+                }
+
+                try {
+                    if (!method.trySetAccessible()) {
+                        continue;
+                    }
+
+                    Object result = method.invoke(owner);
+                    if (result instanceof Channel channel) {
+                        return channel;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+
+            type = type.getSuperclass();
         }
 
         return null;
