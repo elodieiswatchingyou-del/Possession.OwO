@@ -960,5 +960,6 @@ public class NetworkInputProbe implements Listener {
         inputStates.clear();
         lookStates.clear();
         attackCounts.clear();
+        lastAttackPacketTimes.clear();
     }
 }
