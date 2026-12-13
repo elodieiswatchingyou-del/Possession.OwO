@@ -30,6 +30,13 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, UUID> mobOwners =
             new HashMap<>();
 
+    /*
+     * Player state that must be restored after a possessor reconnects.
+     * A quit event may fire too late for reliable player-state changes.
+     */
+    private final Map<UUID, PossessionSession> pendingRestores =
+            new HashMap<>();
+
     private NetworkInputProbe inputProbe;
     private BukkitTask controlTask;
 
@@ -308,21 +315,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             return;
         }
 
-        player.setSpectatorTarget(null);
-        player.setGameMode(session.originalGameMode);
-        player.teleport(session.originalLocation);
-
-        if (session.originalGameMode == GameMode.SPECTATOR
-                && session.originalSpectatorTarget != null) {
-
-            Entity oldTarget = Bukkit.getEntity(
-                    session.originalSpectatorTarget
-            );
-
-            if (oldTarget != null && oldTarget.isValid()) {
-                player.setSpectatorTarget(oldTarget);
-            }
-        }
+        restorePlayerState(player, session);
 
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             if (!viewer.equals(player)) {
@@ -354,6 +347,13 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
             }
         }
 
+        PossessionSession pending =
+                pendingRestores.remove(joining.getUniqueId());
+
+        if (pending != null) {
+            restorePlayerState(joining, pending);
+        }
+
         for (UUID playerId : sessions.keySet()) {
             Player possessor = Bukkit.getPlayer(playerId);
 
@@ -366,13 +366,49 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        UUID playerId = player.getUniqueId();
 
-        PossessionSession session =
-                sessions.remove(player.getUniqueId());
+        PossessionSession session = sessions.remove(playerId);
 
         if (session != null) {
             mobOwners.remove(session.mobId);
-            restoreSession(player, session, false);
+
+            // Restore the mob immediately, but defer player state until join.
+            MobMovementController.clear(player);
+            Entity entity = Bukkit.getEntity(session.mobId);
+
+            if (entity instanceof Mob mob && mob.isValid()) {
+                mob.setAI(session.originalAI);
+                mob.setVelocity(session.originalVelocity);
+                MobAttackController.clear(mob);
+            }
+
+            pendingRestores.put(playerId, session);
+        }
+    }
+
+    private void restorePlayerState(
+            Player player,
+            PossessionSession session
+    ) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+
+        player.setSpectatorTarget(null);
+        player.setGameMode(session.originalGameMode);
+        player.teleport(session.originalLocation);
+
+        if (session.originalGameMode == GameMode.SPECTATOR
+                && session.originalSpectatorTarget != null) {
+
+            Entity oldTarget = Bukkit.getEntity(
+                    session.originalSpectatorTarget
+            );
+
+            if (oldTarget != null && oldTarget.isValid()) {
+                player.setSpectatorTarget(oldTarget);
+            }
         }
     }
 }
