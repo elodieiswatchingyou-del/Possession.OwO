@@ -1,4 +1,3 @@
-
 package com.enigma.possession;
 
 import org.bukkit.Location;
@@ -11,7 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-public class MobAttackController {
+public final class MobAttackController {
 
     private static final double ATTACK_RANGE = 3.5;
     private static final double ATTACK_DAMAGE = 3.0;
@@ -24,6 +23,12 @@ public class MobAttackController {
     private MobAttackController() {
     }
 
+    /**
+     * Performs one attack input.
+     *
+     * The mob swings even when no target is hit. The return value indicates
+     * whether a living target actually received damage.
+     */
     public static boolean attack(Mob mob) {
         if (mob == null || !mob.isValid() || mob.isDead()) {
             return false;
@@ -33,11 +38,14 @@ public class MobAttackController {
         long now = System.nanoTime();
 
         Long lastAttack = lastAttackTimes.get(mobId);
-
         if (lastAttack != null
                 && now - lastAttack < ATTACK_COOLDOWN_NANOS) {
             return false;
         }
+
+        // Start the cooldown for every accepted click, including a miss.
+        lastAttackTimes.put(mobId, now);
+        mob.swingMainHand();
 
         Location eyeLocation = mob.getEyeLocation();
         Vector direction = eyeLocation.getDirection();
@@ -52,20 +60,12 @@ public class MobAttackController {
                         && !entity.isDead()
         );
 
-        if (result == null || result.getHitEntity() == null) {
+        if (result == null
+                || !(result.getHitEntity() instanceof LivingEntity target)) {
             return false;
         }
-
-        if (!(result.getHitEntity() instanceof LivingEntity target)) {
-            return false;
-        }
-
-        mob.swingMainHand();
 
         target.damage(ATTACK_DAMAGE, mob);
-
-        lastAttackTimes.put(mobId, now);
-
         return true;
     }
 
