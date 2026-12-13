@@ -105,6 +105,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
         sessions.clear();
         mobOwners.clear();
+        pendingRestores.clear();
 
         getLogger().info("Possession disabled!");
     }
@@ -245,6 +246,8 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
         PossessionSession session =
                 new PossessionSession(player, mob);
+
+        inputProbe.resetForPossession(player);
 
         sessions.put(playerId, session);
         mobOwners.put(mobId, playerId);
