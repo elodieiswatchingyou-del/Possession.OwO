@@ -192,6 +192,14 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     private boolean possess(Player player) {
         UUID playerId = player.getUniqueId();
 
+        if (inputProbe == null || !inputProbe.isListening(player)) {
+            player.sendMessage(
+                    "§eYour control input listener is not ready yet. "
+                            + "Please wait a moment and try /possess again."
+            );
+            return true;
+        }
+
         if (sessions.containsKey(playerId)) {
             player.sendMessage(
                     "§eYou are already possessing a mob."
