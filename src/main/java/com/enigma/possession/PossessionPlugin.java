@@ -343,6 +343,17 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player joining = event.getPlayer();
 
+        /*
+         * A player who disconnected while possessing a mob may still be
+         * hidden in other viewers' plugin visibility state. Explicitly show
+         * the joining player to everyone before applying current sessions.
+         */
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(joining)) {
+                viewer.showPlayer(this, joining);
+            }
+        }
+
         for (UUID playerId : sessions.keySet()) {
             Player possessor = Bukkit.getPlayer(playerId);
 
