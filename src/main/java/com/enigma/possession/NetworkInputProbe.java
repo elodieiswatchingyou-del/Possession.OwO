@@ -419,6 +419,13 @@ public class NetworkInputProbe implements Listener {
                         .toUpperCase()
                         .contains("ATTACK");
             }
+        } else if (packetName.contains("Swing")) {
+            /*
+             * A left click against air may send only ServerboundSwingPacket,
+             * without an Interact packet. Count it as an attack input too,
+             * so the possessed mob can attack in the direction it faces.
+             */
+            attacking = true;
         } else {
             return;
         }
