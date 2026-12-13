@@ -50,6 +50,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, Long> lastAttackPacketTimes =
             new ConcurrentHashMap<>();
 
+    private final Set<UUID> listeningPlayers =
+            ConcurrentHashMap.newKeySet();
+
     private static final long ATTACK_PACKET_DEBOUNCE_NANOS =
             100_000_000L;
 
@@ -128,6 +131,11 @@ public class NetworkInputProbe implements Listener {
         );
     }
 
+    public boolean isListening(Player player) {
+        return player != null
+                && listeningPlayers.contains(player.getUniqueId());
+    }
+
     public boolean consumeAttack(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
             return false;
@@ -161,6 +169,7 @@ public class NetworkInputProbe implements Listener {
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
         lastAttackPacketTimes.remove(playerId);
+        listeningPlayers.remove(playerId);
 
         pendingPackets.removeIf(
                 record -> record.playerId.equals(playerId)
@@ -300,6 +309,7 @@ public class NetworkInputProbe implements Listener {
                 }
 
                 if (channel.pipeline().get(HANDLER_NAME) != null) {
+                    listeningPlayers.add(playerId);
                     return;
                 }
 
@@ -347,6 +357,7 @@ public class NetworkInputProbe implements Listener {
                             }
                     );
 
+                    listeningPlayers.add(playerId);
                     plugin.getLogger().info(
                             "[InputProbe] Listening to " + playerName
                     );
@@ -977,5 +988,6 @@ public class NetworkInputProbe implements Listener {
         lookStates.clear();
         attackCounts.clear();
         lastAttackPacketTimes.clear();
+        listeningPlayers.clear();
     }
 }
