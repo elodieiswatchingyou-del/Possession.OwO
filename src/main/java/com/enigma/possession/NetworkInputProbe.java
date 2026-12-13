@@ -47,6 +47,12 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, Integer> attackCounts =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<UUID, Long> lastAttackPacketTimes =
+            new ConcurrentHashMap<>();
+
+    private static final long ATTACK_PACKET_DEBOUNCE_NANOS =
+            100_000_000L;
+
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private BukkitTask processingTask;
@@ -154,6 +160,7 @@ public class NetworkInputProbe implements Listener {
         inputStates.remove(playerId);
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
+        lastAttackPacketTimes.remove(playerId);
 
         pendingPackets.removeIf(
                 record -> record.playerId.equals(playerId)
@@ -195,12 +202,8 @@ public class NetworkInputProbe implements Listener {
             }
 
             if (record.attacking) {
-                attackCounts.merge(
-                        record.playerId,
-                        1,
-                        (oldCount, newCount) ->
-                                Math.min(oldCount + newCount, 4)
-                );
+                // One pending click is enough; never build an attack backlog.
+                attackCounts.put(record.playerId, 1);
             }
         }
     }
@@ -435,6 +438,18 @@ public class NetworkInputProbe implements Listener {
                 && !attacking
                 && !packetName.contains("PlayerCommand")) {
             return;
+        }
+
+        if (attacking) {
+            long now = System.nanoTime();
+            Long previous = lastAttackPacketTimes.put(playerId, now);
+
+            // Entity-attack and swing packets can represent the same click.
+            // Collapse them into one input event.
+            if (previous != null
+                    && now - previous < ATTACK_PACKET_DEBOUNCE_NANOS) {
+                return;
+            }
         }
 
         pendingPackets.offer(
