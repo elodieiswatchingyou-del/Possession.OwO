@@ -168,6 +168,12 @@ public class NetworkInputProbe implements Listener {
         }
 
         UUID playerId = player.getUniqueId();
+
+        // Discard packets captured before this possession started.
+        pendingPackets.removeIf(
+                record -> record.playerId.equals(playerId)
+        );
+
         inputStates.remove(playerId);
         lastInputUpdateTimes.remove(playerId);
         lookStates.put(
