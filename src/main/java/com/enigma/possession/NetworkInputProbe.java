@@ -17,9 +17,11 @@ import org.bukkit.scheduler.BukkitTask;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -283,7 +285,14 @@ public class NetworkInputProbe implements Listener {
 
             channel.eventLoop().execute(() -> {
 
-                if (closed.get() || !channel.isActive()) {
+                if (closed.get()) {
+                    return;
+                }
+
+                if (!channel.isActive()) {
+                    if (retriesLeft > 0) {
+                        scheduleInstall(player, retriesLeft - 1);
+                    }
                     return;
                 }
 
@@ -292,10 +301,14 @@ public class NetworkInputProbe implements Listener {
                 }
 
                 if (channel.pipeline().get("packet_handler") == null) {
-                    plugin.getLogger().warning(
-                            "[InputProbe] packet_handler not found for "
-                                    + playerName
-                    );
+                    if (retriesLeft > 0) {
+                        scheduleInstall(player, retriesLeft - 1);
+                    } else {
+                        plugin.getLogger().warning(
+                                "[InputProbe] packet_handler not found for "
+                                        + playerName
+                        );
+                    }
                     return;
                 }
 
@@ -340,6 +353,10 @@ public class NetworkInputProbe implements Listener {
                             "[InputProbe] Install failed for "
                                     + playerName + ": " + e.getMessage()
                     );
+
+                    if (retriesLeft > 0) {
+                        scheduleInstall(player, retriesLeft - 1);
+                    }
                 }
             });
 
@@ -348,6 +365,10 @@ public class NetworkInputProbe implements Listener {
                     "[InputProbe] Channel lookup failed for "
                             + player.getName() + ": " + e.getMessage()
             );
+
+            if (retriesLeft > 0) {
+                scheduleInstall(player, retriesLeft - 1);
+            }
         }
     }
 
@@ -574,14 +595,9 @@ public class NetworkInputProbe implements Listener {
     /*
      * Find the player's Netty channel.
      *
-     * Depending on the server implementation, getHandle() may lead to:
-     *
-     * ServerPlayer
-     *   -> ServerGamePacketListenerImpl
-     *       -> Connection
-     *           -> Channel
-     *
-     * Or the "connection" field may already be the Connection object.
+     * The connection field may itself already be a Connection object.
+     * We first try the known Minecraft connection structure, then use
+     * a limited object traversal as a fallback.
      */
     private Channel findChannel(Player player) throws Exception {
 
@@ -605,75 +621,150 @@ public class NetworkInputProbe implements Listener {
             );
         }
 
-        if (packetListener == null) {
-            return null;
-        }
+        if (packetListener != null) {
+            Channel channel = findChannelDeep(packetListener);
 
-        // Important: packetListener may itself already be Connection.
-        Channel channel = findChannelInObject(packetListener);
+            if (channel != null) {
+                return channel;
+            }
 
-        if (channel != null) {
-            return channel;
-        }
-
-        // Otherwise, locate the Connection inside the packet listener.
-        Object connection = findObjectByTypeName(
-                packetListener,
-                "Connection"
-        );
-
-        if (connection == null) {
-            connection = findFieldValue(
+            Object connection = findObjectByTypeName(
                     packetListener,
-                    "connection"
+                    "Connection"
             );
+
+            if (connection == null
+                    && packetListener.getClass()
+                    .getSimpleName()
+                    .contains("Connection")) {
+                connection = packetListener;
+            }
+
+            if (connection == null) {
+                connection = findFieldValue(
+                        packetListener,
+                        "connection"
+                );
+            }
+
+            if (connection != null) {
+                channel = findChannelDeep(connection);
+
+                if (channel != null) {
+                    return channel;
+                }
+            }
         }
 
-        if (connection == null) {
-            return null;
-        }
-
-        return findChannelInObject(connection);
+        // Final fallback: search the Minecraft player object graph.
+        return findChannelDeep(handle);
     }
 
-    private Channel findChannelInObject(Object owner) {
+    /*
+     * Searches a limited number of Minecraft network objects.
+     * It does not recursively inspect arbitrary Bukkit or Java objects.
+     */
+    private Channel findChannelDeep(Object owner) {
 
         if (owner == null) {
             return null;
         }
 
-        if (owner instanceof Channel) {
-            return (Channel) owner;
-        }
+        Queue<Object> queue = new ArrayDeque<>();
 
-        // First try a direct Channel field.
-        Object directChannel = findObjectByType(
-                owner,
-                Channel.class
+        Set<Object> visited = Collections.newSetFromMap(
+                new IdentityHashMap<>()
         );
 
-        if (directChannel instanceof Channel) {
-            return (Channel) directChannel;
-        }
+        queue.offer(owner);
 
-        // Some implementations wrap the connection one level deeper.
-        Object nestedConnection = findObjectByTypeName(
-                owner,
-                "Connection"
-        );
+        int inspected = 0;
+        final int MAX_OBJECTS = 100;
 
-        if (nestedConnection != null && nestedConnection != owner) {
-            Object nestedChannel = findObjectByType(
-                    nestedConnection,
-                    Channel.class
-            );
+        while (!queue.isEmpty() && inspected < MAX_OBJECTS) {
 
-            if (nestedChannel instanceof Channel) {
-                return (Channel) nestedChannel;
+            Object current = queue.poll();
+
+            if (current == null || !visited.add(current)) {
+                continue;
+            }
+
+            inspected++;
+
+            if (current instanceof Channel) {
+                return (Channel) current;
+            }
+
+            for (Field field : getAllFields(current.getClass())) {
+
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+
+                Class<?> fieldType = field.getType();
+
+                // First look for a direct Netty Channel field.
+                if (Channel.class.isAssignableFrom(fieldType)) {
+
+                    try {
+                        if (field.trySetAccessible()) {
+                            Object value = field.get(current);
+
+                            if (value instanceof Channel) {
+                                return (Channel) value;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+
+                    continue;
+                }
+
+                // Only traverse Minecraft objects.
+                if (!isMinecraftClass(fieldType)) {
+                    continue;
+                }
+
+                try {
+                    if (!field.trySetAccessible()) {
+                        continue;
+                    }
+
+                    Object value = field.get(current);
+
+                    if (value == null) {
+                        continue;
+                    }
+
+                    if (value instanceof Channel) {
+                        return (Channel) value;
+                    }
+
+                    if (isMinecraftClass(value.getClass())
+                            && !visited.contains(value)) {
+                        queue.offer(value);
+                    }
+
+                } catch (Exception ignored) {
+                }
             }
         }
 
         return null;
+    }
+
+    private boolean isMinecraftClass(Class<?> type) {
+        if (type == null || type.isPrimitive() || type.isEnum()) {
+            return false;
+        }
+
+        Package objectPackage = type.getPackage();
+
+        if (objectPackage == null) {
+            return false;
+        }
+
+        return objectPackage.getName().startsWith("net.minecraft");
     }
 
     private Object findObjectByTypeName(
