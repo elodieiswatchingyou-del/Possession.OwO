@@ -162,6 +162,26 @@ public class NetworkInputProbe implements Listener {
                 && listeningPlayers.contains(player.getUniqueId());
     }
 
+    public void resetForPossession(Player player) {
+        if (player == null) {
+            return;
+        }
+
+        UUID playerId = player.getUniqueId();
+        inputStates.remove(playerId);
+        lastInputUpdateTimes.remove(playerId);
+        lookStates.put(
+                playerId,
+                new PlayerLookState(
+                        player.getLocation().getYaw(),
+                        player.getLocation().getPitch()
+                )
+        );
+        attackCounts.remove(playerId);
+        lastAttackPacketTimes.remove(playerId);
+        lastUsePacketTimes.remove(playerId);
+    }
+
     public boolean consumeAttack(Player player) {
         if (player == null || !plugin.isPossessing(player)) {
             return false;
