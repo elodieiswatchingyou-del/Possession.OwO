@@ -50,11 +50,17 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, Long> lastAttackPacketTimes =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<UUID, Long> lastUsePacketTimes =
+            new ConcurrentHashMap<>();
+
     private final Set<UUID> listeningPlayers =
             ConcurrentHashMap.newKeySet();
 
     private static final long ATTACK_PACKET_DEBOUNCE_NANOS =
             100_000_000L;
+
+    private static final long USE_SWING_SUPPRESSION_NANOS =
+            75_000_000L;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
@@ -169,6 +175,7 @@ public class NetworkInputProbe implements Listener {
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
         lastAttackPacketTimes.remove(playerId);
+        lastUsePacketTimes.remove(playerId);
         listeningPlayers.remove(playerId);
 
         pendingPackets.removeIf(
@@ -433,12 +440,29 @@ public class NetworkInputProbe implements Listener {
                         .toUpperCase()
                         .contains("ATTACK");
             }
+        } else if (packetName.contains("UseItem")) {
+            /*
+             * Right-click item/block use can be followed by a swing packet.
+             * Remember the use packet so that its animation is not treated
+             * as a left-click attack.
+             */
+            lastUsePacketTimes.put(playerId, System.nanoTime());
+            return;
+
         } else if (packetName.contains("Swing")) {
             /*
              * A left click against air may send only ServerboundSwingPacket,
-             * without an Interact packet. Count it as an attack input too,
-             * so the possessed mob can attack in the direction it faces.
+             * without an Interact packet. Count it as an attack input too.
+             * Ignore swings immediately following a right-click use packet.
              */
+            Long lastUse = lastUsePacketTimes.get(playerId);
+            long now = System.nanoTime();
+
+            if (lastUse != null
+                    && now - lastUse < USE_SWING_SUPPRESSION_NANOS) {
+                return;
+            }
+
             attacking = true;
         } else {
             return;
@@ -988,6 +1012,7 @@ public class NetworkInputProbe implements Listener {
         lookStates.clear();
         attackCounts.clear();
         lastAttackPacketTimes.clear();
+        lastUsePacketTimes.clear();
         listeningPlayers.clear();
     }
 }
