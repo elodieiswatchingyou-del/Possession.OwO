@@ -386,6 +386,9 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
                 MobAttackController.clear(mob);
             }
 
+            // Restore immediately when the quit event still exposes an
+            // online player; the pending copy is a safe reconnect fallback.
+            restorePlayerState(player, session);
             pendingRestores.put(playerId, session);
         }
     }
