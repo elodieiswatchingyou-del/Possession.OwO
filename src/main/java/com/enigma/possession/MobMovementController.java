@@ -78,10 +78,12 @@ public class MobMovementController {
                 Math.cos(radians)
         );
 
+        // Positive sideways input means the player's D/right key.
+        // Minecraft yaw 0 faces +Z, so right is -X at that yaw.
         Vector right = new Vector(
-                Math.cos(radians),
+                -Math.cos(radians),
                 0,
-                Math.sin(radians)
+                -Math.sin(radians)
         );
 
         double sideways = Math.max(
