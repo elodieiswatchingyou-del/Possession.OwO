@@ -37,6 +37,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
 
         private final UUID mobId;
         private final boolean originalAI;
+        private final Vector originalVelocity;
         private final GameMode originalGameMode;
         private final Location originalLocation;
         private final UUID originalSpectatorTarget;
@@ -44,6 +45,7 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         private PossessionSession(Player player, Mob mob) {
             this.mobId = mob.getUniqueId();
             this.originalAI = mob.hasAI();
+            this.originalVelocity = mob.getVelocity().clone();
             this.originalGameMode = player.getGameMode();
             this.originalLocation = player.getLocation().clone();
 
@@ -288,8 +290,8 @@ public class PossessionPlugin extends JavaPlugin implements Listener {
         Entity entity = Bukkit.getEntity(session.mobId);
 
         if (entity instanceof Mob mob && mob.isValid()) {
-            mob.setVelocity(new Vector(0, 0, 0));
             mob.setAI(session.originalAI);
+            mob.setVelocity(session.originalVelocity);
 
             MobAttackController.clear(mob);
         }
