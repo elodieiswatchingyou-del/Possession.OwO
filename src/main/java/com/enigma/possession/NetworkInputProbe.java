@@ -533,6 +533,22 @@ public class NetworkInputProbe implements Listener {
     }
 
     private PlayerLookState parseLookPacket(Object packet) {
+        /*
+         * ServerboundMovePlayerPacket has position-only variants as well as
+         * rotation variants. Do not interpret the default yaw/pitch values
+         * of a position-only packet as the player's actual camera direction.
+         */
+        Object hasRotation = readMember(
+                packet,
+                "hasRotation",
+                "hasRot"
+        );
+
+        if (hasRotation instanceof Boolean
+                && !((Boolean) hasRotation)) {
+            return null;
+        }
+
         Object yaw = readMember(
                 packet,
                 "getYRot",
