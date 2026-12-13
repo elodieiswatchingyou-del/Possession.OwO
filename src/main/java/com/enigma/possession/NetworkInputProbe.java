@@ -41,6 +41,9 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, PlayerInputState> inputStates =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<UUID, Long> lastInputUpdateTimes =
+            new ConcurrentHashMap<>();
+
     private final ConcurrentHashMap<UUID, PlayerLookState> lookStates =
             new ConcurrentHashMap<>();
 
@@ -61,6 +64,13 @@ public class NetworkInputProbe implements Listener {
 
     private static final long USE_SWING_SUPPRESSION_NANOS =
             75_000_000L;
+
+    /*
+     * If input packets stop arriving, release movement keys rather than
+     * leaving the mob walking indefinitely with stale input.
+     */
+    private static final long INPUT_STALE_TIMEOUT_NANOS =
+            500_000_000L;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
@@ -117,8 +127,18 @@ public class NetworkInputProbe implements Listener {
             return PlayerInputState.empty();
         }
 
+        UUID playerId = player.getUniqueId();
+        Long lastUpdate = lastInputUpdateTimes.get(playerId);
+
+        if (lastUpdate == null
+                || System.nanoTime() - lastUpdate
+                > INPUT_STALE_TIMEOUT_NANOS) {
+            inputStates.remove(playerId);
+            return PlayerInputState.empty();
+        }
+
         return inputStates.getOrDefault(
-                player.getUniqueId(),
+                playerId,
                 PlayerInputState.empty()
         );
     }
@@ -172,6 +192,7 @@ public class NetworkInputProbe implements Listener {
         UUID playerId = event.getPlayer().getUniqueId();
 
         inputStates.remove(playerId);
+        lastInputUpdateTimes.remove(playerId);
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
         lastAttackPacketTimes.remove(playerId);
@@ -200,6 +221,7 @@ public class NetworkInputProbe implements Listener {
 
             if (!plugin.isPossessing(player)) {
                 inputStates.remove(record.playerId);
+                lastInputUpdateTimes.remove(record.playerId);
                 lookStates.remove(record.playerId);
                 attackCounts.remove(record.playerId);
                 continue;
@@ -211,6 +233,10 @@ public class NetworkInputProbe implements Listener {
 
             if (record.inputState != null) {
                 inputStates.put(record.playerId, record.inputState);
+                lastInputUpdateTimes.put(
+                        record.playerId,
+                        System.nanoTime()
+                );
             }
 
             if (record.packetName.contains("PlayerCommand")) {
@@ -1009,6 +1035,7 @@ public class NetworkInputProbe implements Listener {
 
         pendingPackets.clear();
         inputStates.clear();
+        lastInputUpdateTimes.clear();
         lookStates.clear();
         attackCounts.clear();
         lastAttackPacketTimes.clear();
