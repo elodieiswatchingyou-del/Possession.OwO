@@ -197,7 +197,6 @@ public class NetworkInputProbe implements Listener {
         UUID playerId = event.getPlayer().getUniqueId();
 
         inputStates.remove(playerId);
-        lastInputUpdateTimes.remove(playerId);
         lookStates.remove(playerId);
         attackCounts.remove(playerId);
         lastAttackPacketTimes.remove(playerId);
