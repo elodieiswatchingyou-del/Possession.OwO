@@ -41,9 +41,6 @@ public class NetworkInputProbe implements Listener {
     private final ConcurrentHashMap<UUID, PlayerInputState> inputStates =
             new ConcurrentHashMap<>();
 
-    private final ConcurrentHashMap<UUID, Long> lastInputUpdateTimes =
-            new ConcurrentHashMap<>();
-
     private final ConcurrentHashMap<UUID, PlayerLookState> lookStates =
             new ConcurrentHashMap<>();
 
@@ -64,13 +61,6 @@ public class NetworkInputProbe implements Listener {
 
     private static final long USE_SWING_SUPPRESSION_NANOS =
             75_000_000L;
-
-    /*
-     * If input packets stop arriving, release movement keys rather than
-     * leaving the mob walking indefinitely with stale input.
-     */
-    private static final long INPUT_STALE_TIMEOUT_NANOS =
-            500_000_000L;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
@@ -127,18 +117,8 @@ public class NetworkInputProbe implements Listener {
             return PlayerInputState.empty();
         }
 
-        UUID playerId = player.getUniqueId();
-        Long lastUpdate = lastInputUpdateTimes.get(playerId);
-
-        if (lastUpdate == null
-                || System.nanoTime() - lastUpdate
-                > INPUT_STALE_TIMEOUT_NANOS) {
-            inputStates.remove(playerId);
-            return PlayerInputState.empty();
-        }
-
         return inputStates.getOrDefault(
-                playerId,
+                player.getUniqueId(),
                 PlayerInputState.empty()
         );
     }
@@ -175,7 +155,6 @@ public class NetworkInputProbe implements Listener {
         );
 
         inputStates.remove(playerId);
-        lastInputUpdateTimes.remove(playerId);
         lookStates.put(
                 playerId,
                 new PlayerLookState(
@@ -247,7 +226,6 @@ public class NetworkInputProbe implements Listener {
 
             if (!plugin.isPossessing(player)) {
                 inputStates.remove(record.playerId);
-                lastInputUpdateTimes.remove(record.playerId);
                 lookStates.remove(record.playerId);
                 attackCounts.remove(record.playerId);
                 continue;
@@ -258,10 +236,22 @@ public class NetworkInputProbe implements Listener {
             }
 
             if (record.inputState != null) {
-                inputStates.put(record.playerId, record.inputState);
-                lastInputUpdateTimes.put(
+                PlayerInputState previous = inputStates.getOrDefault(
                         record.playerId,
-                        System.nanoTime()
+                        PlayerInputState.empty()
+                );
+
+                // PlayerInput packets do not carry sprint state in 1.21.1.
+                // Preserve the separate PlayerCommand sprint state.
+                inputStates.put(
+                        record.playerId,
+                        new PlayerInputState(
+                                record.inputState.sideways(),
+                                record.inputState.forward(),
+                                record.inputState.jumping(),
+                                record.inputState.sneaking(),
+                                previous.sprinting()
+                        )
                 );
             }
 
@@ -458,7 +448,7 @@ public class NetworkInputProbe implements Listener {
         boolean attacking = false;
 
         if (packetName.contains("PlayerInput")) {
-            inputState = parseInputPacket(packet);
+            inputState = parseInputPacket(packet, playerId);
 
         } else if (packetName.contains("MovePlayer")) {
             lookState = parseLookPacket(packet);
@@ -563,59 +553,68 @@ public class NetworkInputProbe implements Listener {
         return result.toString();
     }
 
-    private PlayerInputState parseInputPacket(Object packet) {
-        Object input = readMember(
+    private PlayerInputState parseInputPacket(
+            Object packet,
+            UUID playerId
+    ) {
+        /*
+         * Minecraft 1.21.1 ServerboundPlayerInputPacket does NOT contain
+         * a nested Input record. It carries xxa/zza floats plus jump/sneak
+         * booleans. xxa is positive for A/left and negative for D/right.
+         */
+        Object sidewaysValue = readMember(
                 packet,
-                "input",
-                "getInput"
+                "getXxa",
+                "xxa"
+        );
+        Object forwardValue = readMember(
+                packet,
+                "getZza",
+                "zza"
         );
 
+        if (sidewaysValue instanceof Number
+                && forwardValue instanceof Number) {
+            PlayerInputState previous = inputStates.getOrDefault(
+                    playerId,
+                    PlayerInputState.empty()
+            );
+
+            return new PlayerInputState(
+                    -((Number) sidewaysValue).floatValue(),
+                    ((Number) forwardValue).floatValue(),
+                    readBoolean(packet, "isJumping"),
+                    readBoolean(packet, "isShiftKeyDown"),
+                    previous.sprinting()
+            );
+        }
+
+        // Compatibility fallback for packet variants exposing Input directly.
+        Object input = readMember(packet, "input", "getInput");
         if (input == null) {
             return null;
         }
 
-        boolean forward = readBoolean(
-                input, "forward", "isForward"
-        );
-
-        boolean backward = readBoolean(
-                input, "backward", "isBackward"
-        );
-
-        boolean left = readBoolean(
-                input, "left", "isLeft"
-        );
-
-        boolean right = readBoolean(
-                input, "right", "isRight"
-        );
-
-        boolean jumping = readBoolean(
-                input, "jump", "jumping", "isJumping"
-        );
-
+        boolean forward = readBoolean(input, "forward", "isForward");
+        boolean backward = readBoolean(input, "backward", "isBackward");
+        boolean left = readBoolean(input, "left", "isLeft");
+        boolean right = readBoolean(input, "right", "isRight");
+        boolean jumping = readBoolean(input, "jump", "jumping", "isJumping");
         boolean sneaking = readBoolean(
                 input, "shift", "sneaking", "isShiftKeyDown"
         );
 
-        boolean sprinting = readBoolean(
-                input, "sprint", "sprinting", "isSprinting"
+        PlayerInputState previous = inputStates.getOrDefault(
+                playerId,
+                PlayerInputState.empty()
         );
 
-        float sideways =
-                (right ? 1.0f : 0.0f)
-                        - (left ? 1.0f : 0.0f);
-
-        float forwardValue =
-                (forward ? 1.0f : 0.0f)
-                        - (backward ? 1.0f : 0.0f);
-
         return new PlayerInputState(
-                sideways,
-                forwardValue,
+                (right ? 1.0f : 0.0f) - (left ? 1.0f : 0.0f),
+                (forward ? 1.0f : 0.0f) - (backward ? 1.0f : 0.0f),
                 jumping,
                 sneaking,
-                sprinting
+                previous.sprinting()
         );
     }
 
@@ -1061,7 +1060,6 @@ public class NetworkInputProbe implements Listener {
 
         pendingPackets.clear();
         inputStates.clear();
-        lastInputUpdateTimes.clear();
         lookStates.clear();
         attackCounts.clear();
         lastAttackPacketTimes.clear();
